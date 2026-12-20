@@ -30,6 +30,19 @@
   #rocketBtn span{position:absolute;right:-4px;top:-4px;min-width:24px;height:24px;border-radius:12px;background:#ff5a3d;font-size:15px;font-weight:900;line-height:24px}
   #rocketBtn.ready{opacity:1;border-color:#ffb52e;background:rgba(255,120,40,.35);animation:pulse 1s ease-in-out infinite}
   @keyframes pulse{50%{box-shadow:0 0 26px #ff8a2e;transform:scale(1.07)}}
+  #radar{position:fixed;left:16px;bottom:16px;width:160px;height:160px;border-radius:50%;pointer-events:none;
+    box-shadow:0 0 18px rgba(80,220,255,.35);border:2px solid rgba(120,230,255,.5)}
+  #stick{position:fixed;left:22px;bottom:26px;width:140px;height:140px;border-radius:50%;z-index:4;touch-action:none;
+    background:radial-gradient(circle,rgba(255,255,255,.08),rgba(255,255,255,.16));border:2px solid rgba(255,255,255,.3)}
+  #knob{position:absolute;left:50%;top:50%;width:62px;height:62px;margin:-31px 0 0 -31px;border-radius:50%;pointer-events:none;
+    background:radial-gradient(circle at 35% 35%,#e9fbff,#7fd8ff 60%,#3a8fc0);box-shadow:0 0 14px rgba(127,216,255,.7)}
+  #upBtn,#downBtn{position:fixed;right:22px;width:64px;height:64px;border-radius:16px;z-index:4;font-size:26px;color:#fff;touch-action:none;
+    border:2px solid rgba(255,255,255,.3);background:rgba(255,255,255,.13);padding:0}
+  #upBtn{bottom:196px} #downBtn{bottom:118px}
+  #upBtn:active,#downBtn:active{background:rgba(127,216,255,.45)}
+  body.touch #wave{top:114px;left:auto;right:14px;transform:none;font-size:15px}
+  body.touch #radar{left:50%;transform:translateX(-50%);width:96px;height:96px;top:10px;bottom:auto}
+  body.touch #rocketBtn{right:104px;bottom:24px;width:70px;height:70px;font-size:30px}
   #btns{position:fixed;top:10px;right:10px;display:flex;gap:10px;z-index:5}
   #btns button{width:46px;height:46px;border-radius:12px;border:1.5px solid rgba(255,255,255,.3);
     background:rgba(255,255,255,.12);color:#fff;font-size:19px;cursor:pointer;padding:0;
@@ -66,12 +79,19 @@
 </style>
 </head>
 <body>
+<script>if (matchMedia("(pointer: coarse)").matches) document.body.classList.add("touch");</script>
 <div id="stage"></div>
 <div id="hurt"></div>
 
 <div id="hud" class="ui hidden"><div id="score">SCORE 0</div><div id="best">BEST 0</div><div id="lives"></div><div id="rocketHud"><span id="rocketCount">🚀 × 0</span><div class="rbar"><div id="rocketFill"></div></div></div></div>
 <div id="wave" class="ui hidden">WAVE 1</div>
 <div id="banner" class="ui"><div class="b1"></div><div class="b2"></div></div>
+<canvas id="radar" class="hidden"></canvas>
+<div id="touchCtl" class="hidden">
+  <div id="stick"><div id="knob"></div></div>
+  <button id="upBtn" aria-label="Fly up">▲</button>
+  <button id="downBtn" aria-label="Fly down">▼</button>
+</div>
 <button id="rocketBtn" class="hidden" aria-label="Fire rocket">🚀<span id="rocketBtnN">0</span></button>
 <div id="btns"><button id="pauseBtn" class="hidden" aria-label="Pause">❚❚</button><button id="muteBtn" aria-label="Sound">🔊</button></div>
 
@@ -119,7 +139,7 @@
     setTimeout(function () { showError('It is taking a long time to load. Check the internet connection, or try the 2D version.'); }, 20000);
     // 3) Load the game (three.js is bundled inside it).
     var s = document.createElement('script');
-    s.src = 'game.min.js?v=2';
+    s.src = 'game.min.js?v=3';
     s.onerror = function () { showError('Could not download the game file.'); };
     document.body.appendChild(s);
   })();

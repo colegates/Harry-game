@@ -2,7 +2,7 @@
 
 A space shooter designed by Harry (age 10) and built with Claude.
 
-Fly your shiny metal flying saucer through deep space and blast waves of 3D aliens! It gets harder every wave.
+Fly your shiny metal flying saucer anywhere you like around a huge alien-planet arena — forwards, backwards, up, down, left and right — and hunt down **every alien** in each area. Use the radar to find them! Each new area has more aliens.
 
 Built with [three.js](https://threejs.org) (in `lib/three`, MIT licence) — real 3D models, lighting, glow and explosions.
 The original 2D version is still playable at [/classic.html](https://harry.colegates.co.uk/classic.html).
@@ -10,19 +10,19 @@ The original 2D version is still playable at [/classic.html](https://harry.coleg
 **Play it:** https://harry.colegates.co.uk
 
 ## Controls
-- **Keyboard:** Arrow keys / WASD to fly (the target ring shows where your lasers will go), hold SPACE to fire, R to launch a rocket, P to pause, M for mute
-- **Touch screen:** drag your finger to fly, it fires automatically, tap 🚀 to launch a rocket
+- **Keyboard:** ↑/↓ or W/S = forward & back, ←/→ or A/D = turn, E/Q = up & down, hold SPACE to fire (it locks on to aliens in front of you), R = rocket, P = pause, M = mute
+- **Touch screen:** left joystick to fly & turn, ▲/▼ buttons for up & down, it fires by itself when an alien is in your sights, 🚀 button for rockets
 
 ## Aliens
 - 🟢 **Blobs** – 100 points
 - 🟣 **Squids** – 200 points, they shoot at you
 - 🔴 **Brutes** – 400 points, tough, fire triple shots
 
-Hit an alien while it's diving at you for **double points**!
+Hit an alien while it's charging at you for **double points**!
 
 ## 🚀 Rockets
-Every 10 aliens you zap with lasers earns you a rocket (you can carry 3). Press **R** (or tap the 🚀 button) to launch it — it chases the alien nearest your target ring and blows up everything around it!
-Wave 4 unlocks double shot, wave 8 unlocks triple shot, and every 4 waves you get an extra life.
+Every 10 aliens you zap with lasers earns you a rocket (you can carry 3). Press **R** (or tap the 🚀 button) to launch it — it chases the alien you're locked on to and blows up everything around it!
+Area 3 unlocks double shot, area 6 unlocks triple shot, you get an extra life every 2 areas, and a bonus rocket for clearing an area.
 
 ## For grown-ups: how it's built
 - Game code lives in `src/game.js`; three.js is in `lib/three`.
