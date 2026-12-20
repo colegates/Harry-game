@@ -5,6 +5,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { audio, SFX, Music, setMuted, setEar, audioDebug, audioTap } from './audio.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 // ============================================================
@@ -641,43 +642,15 @@ function throwDebris(p, mats, n) {
 // ============================================================
 //  SOUND (all made with code)
 // ============================================================
-let AC = null, muted = localStorage.getItem('saucerMuted') === '1', noiseBuf = null;
-function audio() {
-  if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; } }
-  if (AC.state === 'suspended') AC.resume();
-}
-function tone(f1, f2, dur, type, vol, delay = 0) {
-  if (!AC || muted) return;
-  const t = AC.currentTime + delay, o = AC.createOscillator(), g = AC.createGain();
-  o.type = type; o.frequency.setValueAtTime(f1, t); o.frequency.exponentialRampToValueAtTime(Math.max(1, f2), t + dur);
-  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  o.connect(g); g.connect(AC.destination); o.start(t); o.stop(t + dur + 0.05);
-}
-function noise(dur, vol, freq) {
-  if (!AC || muted) return;
-  if (!noiseBuf) {
-    noiseBuf = AC.createBuffer(1, AC.sampleRate * 2, AC.sampleRate);
-    const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-  }
-  const t = AC.currentTime, s = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain();
-  s.buffer = noiseBuf; f.type = 'lowpass'; f.frequency.setValueAtTime(freq, t); f.frequency.exponentialRampToValueAtTime(50, t + dur);
-  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  s.connect(f); f.connect(g); g.connect(AC.destination); s.start(t); s.stop(t + dur + 0.05);
-}
-const SFX = {
-  shoot() { tone(1300, 240, 0.13, 'sawtooth', 0.025); tone(700, 120, 0.1, 'square', 0.02); },
-  hit()   { tone(500, 160, 0.07, 'sawtooth', 0.05); },
-  boom()  { noise(0.7, 0.4, 2600); tone(160, 35, 0.5, 'sine', 0.3); },
-  big()   { noise(1.4, 0.55, 3400); tone(120, 22, 1.1, 'sine', 0.4); tone(70, 18, 1.2, 'triangle', 0.25); },
-  zap()   { tone(240, 640, 0.14, 'triangle', 0.025); },
-  dive()  { tone(2200, 700, 0.55, 'sawtooth', 0.03); tone(1650, 520, 0.6, 'square', 0.018); noise(0.4, 0.12, 4000); },  // alien screech
-  hurt()  { noise(0.9, 0.55, 1600); tone(700, 55, 0.8, 'sawtooth', 0.15); },
-  wave()  { [523, 659, 784, 1047].forEach((f, i) => tone(f, f, 0.16, 'square', 0.05, i * 0.1)); },
-  power() { [660, 880, 1320, 1760].forEach((f, i) => tone(f, f * 1.02, 0.12, 'triangle', 0.07, i * 0.07)); },
-  launch() { noise(1.0, 0.35, 1400); tone(180, 900, 0.7, 'sawtooth', 0.05); },
-  roar()  { tone(90, 45, 1.4, 'sawtooth', 0.12); tone(140, 60, 1.3, 'square', 0.05); noise(1.2, 0.25, 700); },
-  over()  { [392, 330, 262, 196].forEach((f, i) => tone(f, f * 0.97, 0.4, 'triangle', 0.12, i * 0.28)); },
-};
+let muted = localStorage.getItem('saucerMuted') === '1';
+setMuted(muted);
+// left/right and near/far for sounds, worked out from where the camera is looking
+const _ear = new THREE.Vector3(), _earR = new THREE.Vector3();
+setEar(p => {
+  _ear.copy(p).sub(camera.position); const d = _ear.length();
+  _earR.set(1, 0, 0).applyQuaternion(camera.quaternion);
+  return { pan: d > 0.1 ? clamp(_ear.dot(_earR) / d, -1, 1) * 0.85 : 0, gain: Math.max(0.06, 1 / (1 + Math.max(0, d - 25) / 45)) };
+});
 
 // ============================================================
 //  SKY: planet with rings, moon, sun, nebula, stars
@@ -1059,9 +1032,9 @@ function hud() {
   if (showBoss) $('bossFill').style.width = Math.max(0, boss.hp / boss.max * 100) + '%';
 }
 function setMuteIcon() { $('muteBtn').textContent = muted ? '🔇' : '🔊'; }
-function toggleMute() { muted = !muted; localStorage.setItem('saucerMuted', muted ? '1' : '0'); setMuteIcon(); }
+function toggleMute() { muted = !muted; localStorage.setItem('saucerMuted', muted ? '1' : '0'); setMuted(muted); setMuteIcon(); }
 function setPaused(p) {
-  paused = p; show('paused', p && state === 'play');
+  paused = p; show('paused', p && state === 'play'); Music.pause(p && state === 'play');
   $('pauseBtn').textContent = p ? '▶' : '❚❚';
   if (p) { for (const k in keys) keys[k] = false; stick.id = null; stick.x = stick.y = 0; $('knob').style.transform = ''; upHeld = downHeld = false; }
 }
@@ -1159,7 +1132,7 @@ $('againText').textContent = touchy ? 'TAP TO PLAY AGAIN' : 'PRESS SPACE OR CLIC
 $('resumeText').textContent = touchy ? 'Tap to keep playing' : 'Press SPACE or P to keep playing';
 
 function titleScreen() {
-  state = 'title';
+  state = 'title'; Music.setLevel(0);
   $('bestTitle').textContent = best > 0 ? 'Best score: ' + best : '';
   show('title', true); show('over', false);
   playUI(false);
@@ -1179,7 +1152,7 @@ function clearWorld() {
   boss = null; bossPhase = false; bossBeam.visible = false;
 }
 function start() {
-  audio();
+  audio(); Music.setLevel(1); Music.start();
   demo.forEach(d => scene.remove(d)); demo = [];
   clearWorld();
   score = 0; area = 0; lives = 3; newBest = false;
@@ -1270,7 +1243,7 @@ function spawnBoss() {
            ph: rand(0, TAU), flash: 0, shootT: 3, ringT: 7, minionT: 10, vel: V(), chargeT: 0, orbit: rand(0, TAU) };
   enemies.push(boss);
   bannerShow('⚠ BOSS ALIEN! ⚠', 'The Alien Queen is here — blast her!');
-  SFX.roar(); shake = Math.max(shake, 1);
+  SFX.braam(); Music.setLevel(2); shake = Math.max(shake, 1);
   chargeT = 5;
   hud();
 }
@@ -1285,7 +1258,7 @@ function firework() {
     fire.add({ x: p.x, y: p.y, z: p.z, vx: v.x, vy: v.y, vz: v.z, drag: 1.6, lift: -5, life: rand(1.2, 2), c0: [cc[0] * 2, cc[1] * 2, cc[2] * 2], c1: [cc[0] * 0.3, cc[1] * 0.3, cc[2] * 0.3], s0: 1.3, s1: 0.3, a: 1 });
   }
   const l = flashLights.reduce((x, y) => x.intensity < y.intensity ? x : y); l.position.copy(p); l.intensity = 300; l.color.setRGB(c[0] / 3, c[1] / 3, c[2] / 3);
-  noise(0.5, 0.18, 5000); tone(300, 80, 0.4, 'sine', 0.12);
+  SFX.firework(p);
 }
 function areaCleared() {
   const bonus = 1000 * area;
@@ -1307,7 +1280,7 @@ function gameOver() {
   $('againText').classList.add('hidden');
   show('over', true); playUI(false);
   lockRing.visible = false; aimDot.visible = false;
-  SFX.over();
+  SFX.over(); Music.setLevel(0);
 }
 function playerHit() {
   blast(player.pos, null, 2);
@@ -1329,7 +1302,7 @@ function killEnemy(e, byRocket) {
   const big = e.type === 'brute';
   blast(e.pos, e.type, (big ? 1.8 : 1) * (byRocket ? 0.5 : 1));
   throwDebris(e.pos, e.g.userData.mats, big ? 12 : 7);
-  if (big) { SFX.big(); shake = Math.max(shake, 0.8); } else { SFX.boom(); shake = Math.max(shake, 0.35); }
+  if (big) { SFX.big(e.pos); shake = Math.max(shake, 0.8); } else { SFX.boom(e.pos); shake = Math.max(shake, 0.35); }
   scene.remove(e.g);
   if (lock === e) lock = null;
   setTimeout(hud, 0);
@@ -1338,11 +1311,11 @@ function killEnemy(e, byRocket) {
 // the boss goes out with a series of HUGE explosions, and takes her helpers with her
 function bossDown(e) {
   const p = e.pos.clone();
-  slowMo = 1.1;
+  slowMo = 1.1; Music.setLevel(1);
   floatText(p, 'BOSS DEFEATED!', '#ff3df0');
   for (let i = 0; i < 6; i++) setTimeout(() => {
     const q = p.clone().add({ x: rand(-6, 6), y: rand(-5, 5), z: rand(-6, 6) });
-    blast(q, 'boss', i === 5 ? 2 : 1.1); SFX.big(); shake = Math.max(shake, 1.2);
+    blast(q, 'boss', i === 5 ? 2 : 1.1); SFX.big(q); shake = Math.max(shake, 1.2);
   }, i * 180);
   throwDebris(p, e.g.userData.mats.concat([M.gold, M.darkMetal]), 26);
   scene.remove(e.g);
@@ -1408,7 +1381,7 @@ function launchRocket() {
 function rocketBoom(p) {
   explode(p, [1, 0.6, 0.15], 2.4);
   explode(p, [1, 0.95, 0.4], 1.2);
-  SFX.big(); SFX.boom(); shake = Math.max(shake, 1.5);
+  SFX.big(p); SFX.boom(p); shake = Math.max(shake, 1.5);
   floatText(p, 'KABOOM!', '#ff9a2e');
   const R = 12;
   for (const e of enemies) {
@@ -1592,7 +1565,7 @@ function updateSkyFx(dt) {
       for (let k = 0; k < 40; k++) smoke.add({ x: m.p.x + rand(-6, 6), y: m.p.y + rand(0, 6), z: m.p.z + rand(-6, 6), vx: rand(-12, 12), vy: rand(4, 18), vz: rand(-12, 12), drag: 0.9, lift: 1.2, life: rand(3, 5), c0: [0.3, 0.24, 0.2], c1: [0.1, 0.09, 0.09], s0: 10, s1: 40, a: 0.5, fadeIn: true });
       const dist = m.p.distanceTo(player.pos);
       shake = Math.max(shake, clamp(1.6 - dist / 300, 0.2, 1.2));
-      setTimeout(() => { tone(60, 25, 1.4, 'sine', 0.25 * clamp(300 / dist, 0.3, 1)); noise(1.5, 0.3 * clamp(300 / dist, 0.3, 1), 900); }, dist * 2);
+      setTimeout(() => SFX.distant(clamp(300 / dist, 0.3, 1)), dist * 2);
       m.life = 0;
     }
     if (m.life <= 0) meteors.splice(i, 1);
@@ -1727,7 +1700,7 @@ function update(dt) {
         b.dead = true; e.hp--; e.flash = 0.09;
         e.hitT = 0.35; e.knock = (e.knock || V()).copy(b.v).setLength(e.type === 'boss' ? 1.5 : 9);
         sparks(b.m.position, KIND[e.type].col);
-        if (e.hp <= 0) killEnemy(e); else SFX.hit();
+        if (e.hp <= 0) killEnemy(e); else SFX.hit(e.pos);
         break;
       }
     }
@@ -1775,7 +1748,7 @@ function updateBoss(e, dt, dist, active, lvl) {
       explode(e.pos, [1, 0.3, 0.9], 2.2);
       for (let i = 0; i < 60; i++) { const a = rand(0, TAU), v = rand(10, 30);
         smoke.add({ x: e.pos.x, y: Math.max(GROUND_Y + 2, e.pos.y - 6), z: e.pos.z, vx: Math.cos(a) * v, vy: rand(0, 4), vz: Math.sin(a) * v, drag: 1.4, lift: 0.4, life: rand(1.5, 2.8), c0: [0.32, 0.28, 0.26], c1: [0.12, 0.11, 0.1], s0: 4, s1: 12, a: 0.45, fadeIn: true }); }
-      SFX.roar(); SFX.big(); shake = Math.max(shake, 2.2);
+      SFX.roar(e.pos); SFX.big(e.pos); shake = Math.max(shake, 2.2);
     }
     return;
   }
@@ -1798,7 +1771,7 @@ function updateBoss(e, dt, dist, active, lvl) {
     const dir = V().copy(player.pos).sub(e.pos).normalize();
     const n = lvl >= 4 ? 5 : 3;
     for (let i = 0; i < n; i++) enemyShot(e.pos, dir.clone().applyAxisAngle(UP, (i - (n - 1) / 2) * 0.13), KIND.boss.r, spd, i % 2 ? 'orange' : 'pink');
-    SFX.zap();
+    SFX.zap(e.pos);
   }
   // big ring of slow glowing balls all around her
   e.ringT -= dt;
@@ -1806,7 +1779,7 @@ function updateBoss(e, dt, dist, active, lvl) {
     e.ringT = rand(6, 8) / speedUp;
     const n = 12 + Math.min(8, lvl), tilt = (player.pos.y - e.pos.y) / Math.max(10, dist);
     for (let i = 0; i < n; i++) { const a = i / n * TAU; enemyShot(e.pos, V().set(Math.cos(a), tilt, Math.sin(a)).normalize(), KIND.boss.r, 14 + lvl, 'orange', true); }
-    SFX.roar();
+    SFX.roar(e.pos);
   }
   // from area 2 she calls helpers
   e.minionT -= dt;
@@ -1828,7 +1801,7 @@ function updateEnemies(dt, active) {
     if (chargeT <= 0) {
       chargeT = Math.max(1.1, 4.8 - lvl * 0.35) * rand(0.7, 1.3);
       const near = enemies.filter(e => e.state === 'idle' && e.age > 1 && e.pos.distanceTo(player.pos) < 90);
-      if (near.length) { const e = pick(near); e.state = 'charge'; e.chargeT = 4; e.vel.set(0, 0, 0); SFX.dive(); }
+      if (near.length) { const e = pick(near); e.state = 'charge'; e.chargeT = 4; e.vel.set(0, 0, 0); SFX.dive(e.pos); }
     }
   }
   const speedUp = 1 + (lvl - 1) * 0.1;
@@ -1887,7 +1860,7 @@ function updateEnemies(dt, active) {
           const kind = e.type === 'brute' ? 'orange' : 'pink';
           const dirs = e.type === 'brute' ? [-0.12, 0, 0.12].map(a => dir.clone().applyAxisAngle(UP, a)) : [dir];
           for (const d of dirs) enemyShot(e.pos, d, KIND[e.type].r, spd, kind);
-          SFX.zap();
+          SFX.zap(e.pos);
         }
       }
     }
@@ -1950,7 +1923,7 @@ function frame(now) {
 
 resize(); setMuteIcon(); hud(); titleScreen();
 // tiny hook used by automated tests
-window.__ss = { player, scene, camera, MAKERS, get boss() { return boss; }, get bossPhase() { return bossPhase; }, get enemies() { return enemies; }, get state() { return state; }, get score() { return score; }, get lives() { return lives; },
+window.__ss = { player, scene, camera, MAKERS, audioDebug, audioTap, SFX, Music, get boss() { return boss; }, get bossPhase() { return bossPhase; }, get enemies() { return enemies; }, get state() { return state; }, get score() { return score; }, get lives() { return lives; },
   set lives(v) { lives = v; }, set inv(v) { player.inv = v; }, get rockets() { return rockets; }, get flying() { return rocketsLive.length; },
   get lock() { return lock; }, get area() { return area; }, setArea(a) { area = a - 1; enemies.forEach(e => scene.remove(e.g)); enemies = []; nextArea(); } };
 $('loading').style.display = 'none';
