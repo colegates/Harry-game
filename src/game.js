@@ -533,9 +533,9 @@ const GROUND_TINTS = [0xffffff, 0xffb3a3, 0x9ff5dc, 0xb3c6ff, 0xffe39f, 0xe0a8ff
 }
 const domeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.15, 0.7, 0.95), wireframe: true, transparent: true, opacity: 0.03, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
 const dome = new THREE.Mesh(new THREE.SphereGeometry(ARENA_R + 6, 40, 20, 0, TAU, 0, Math.PI / 2), domeMat);
-dome.position.copy(ARENA_C); scene.add(dome);
+dome.position.copy(ARENA_C); dome.visible = false; scene.add(dome);   // the barrier is invisible (Harry's request)
 const edgeRing = new THREE.Mesh(new THREE.TorusGeometry(ARENA_R + 6, 0.5, 8, 160), bright(0.4, 2.2, 2.8));
-edgeRing.rotation.x = Math.PI / 2; edgeRing.position.y = GROUND_Y + 0.3; scene.add(edgeRing);
+edgeRing.rotation.x = Math.PI / 2; edgeRing.position.y = GROUND_Y + 0.3; edgeRing.visible = false; scene.add(edgeRing);
 
 // space dust floating around you, so you can feel yourself moving
 const DUST = 700, DUSTBOX = 120;
