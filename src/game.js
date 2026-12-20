@@ -89,7 +89,7 @@ const fill = new THREE.DirectionalLight(0x8f9fd0, 0.7); fill.position.copy(SUN_D
 //      worked out for every pixel so it stays sharp however close you get ----
 const OCT = touchy ? 3 : 5;
 const DETAIL_GLSL = `
-varying vec3 vRockP; uniform float uFreq, uBump, uVar;
+varying vec3 vRockP; uniform float uFreq, uBump, uVar, uCrack, uTime; uniform vec3 uVein;
 float rh3(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float rvn(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(mix(rh3(i), rh3(i + vec3(1,0,0)), f.x), mix(rh3(i + vec3(0,1,0)), rh3(i + vec3(1,1,0)), f.x), f.y),
@@ -97,14 +97,21 @@ float rvn(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
 float rfbm(vec3 p, float fp){ float a = 0.5, s = 0.0, f = 1.0;
   for (int i = 0; i < ${OCT}; i++){ s += a * clamp(1.5 - fp * f * 3.0, 0.0, 1.0) * rvn(p); p = p * 2.03 + vec3(1.7, 9.2, 3.1); f *= 2.03; a *= 0.5; }
   return s; }
+// thin wiggly lines: cracks in rock, veins in skin
+float rline(vec3 p){ return 1.0 - abs(rvn(p) * 2.0 - 1.0); }
+float rridge(vec3 p, float fp){
+  float a = pow(rline(p + vec3(rvn(p * 3.1) * 0.35)), 40.0), b = pow(rline(p * 2.7 + 5.1), 40.0);
+  return (a * clamp(1.5 - fp * 6.0, 0.0, 1.0) + b * 0.6 * clamp(1.5 - fp * 16.0, 0.0, 1.0)); }
 vec3 rPerturb(vec3 sp, vec3 n, vec2 dH, float fd){
   vec3 sx = normalize(dFdx(sp)), sy = normalize(dFdy(sp));
   vec3 r1 = cross(sy, n), r2 = cross(n, sx); float det = dot(sx, r1) * fd;
   return normalize(abs(det) * n - sign(det) * (dH.x * r1 + dH.y * r2)); }
 `;
+const U_TIME = { value: 0 };
 function detailShader(shader) {
   const d = this.userData.detail;
   shader.uniforms.uFreq = { value: d[0] }; shader.uniforms.uBump = { value: d[1] }; shader.uniforms.uVar = { value: d[2] };
+  shader.uniforms.uCrack = { value: d[3] }; shader.uniforms.uVein = { value: d[4] }; shader.uniforms.uTime = U_TIME;
   shader.vertexShader = 'varying vec3 vRockP;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvRockP = position;');
   shader.fragmentShader = DETAIL_GLSL + shader.fragmentShader
     .replace('#include <color_fragment>', `#include <color_fragment>
@@ -113,12 +120,19 @@ function detailShader(shader) {
       vec3 rp = vRockP * uFreq;
       float rh = rfbm(rp, rfp);
       float rc = rfbm(rp * 0.21 + vec3(5.3, 1.1, 7.7), rfp * 0.21);
-      diffuseColor.rgb *= mix(1.0 - uVar, 1.0 + uVar, rc) * (0.82 + 0.36 * rh);`)
+      diffuseColor.rgb *= mix(1.0 - uVar, 1.0 + uVar, rc) * (0.82 + 0.36 * rh);
+      float rv = rridge(rp * 1.6 + vec3(2.0, 7.0, 1.0), rfp * 1.6);
+      diffuseColor.rgb *= 1.0 - uCrack * rv;`)
+    .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      totalEmissiveRadiance += uVein * rv * (0.45 + 0.55 * pow(0.5 + 0.5 * sin(uTime * 3.2 - rp.y * 0.9 + rp.x * 0.6), 2.0));`)
     .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       normal = rPerturb(-vViewPosition, normal, vec2(dFdx(rh) / rlx, dFdy(rh) / rly) * uBump, faceDirection);`);
 }
 // freq = how small the bumps are, bump = how deep, vary = how patchy the colour is
-function detail(mat, freq, bump, vary) { mat.userData.detail = [freq, bump, vary]; mat.onBeforeCompile = detailShader; return mat; }
+// crack = how dark the cracks are, vein = colour of glowing veins in the cracks (or null)
+function detail(mat, freq, bump, vary, crack = 0.35, vein = null) {
+  mat.userData.detail = [freq, bump, vary, crack, vein ? new THREE.Color(...vein) : new THREE.Color(0, 0, 0)]; mat.onBeforeCompile = detailShader; return mat;
+}
 const shadowy = g => { g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); return g; };
 const flashLights = [];
 for (let i = 0; i < 3; i++) { const l = new THREE.PointLight(0xff9a40, 0, 45, 1.6); scene.add(l); flashLights.push(l); }
@@ -283,7 +297,7 @@ function limb(parent, mat, pos, len1, len2, w, tipMat, tipLen) {
 // CRAWLER: a six-legged spider-beast with a cluster of red eyes and a snapping jaw full of fangs
 function makeBlob() {
   const g = new THREE.Group();
-  const body = detail(skin(0x5a6248, { emissive: 0x040602, sheenColor: 0xa0a878 }), 3.5, 0.08, 0.45);
+  const body = detail(skin(0x5a6248, { emissive: 0x040602, sheenColor: 0xa0a878 }), 3.5, 0.08, 0.45, 0.5, [2.2, 0.25, 0.05]);
   const dark = detail(skin(0x2c2822, { roughness: 0.38 }), 4, 0.05, 0.3);
   const torso = mesh(G2.lump, body, [0, 0.15, -0.45], [1.3, 1.0, 1.55]); g.add(torso);
   const head = new THREE.Group(); head.position.set(0, 0.2, 0.95); g.add(head);
@@ -319,7 +333,7 @@ function makeBlob() {
 // STALKER: a floating brain-creature with slit eyes, a round mouth of spinning fangs and hooked tentacles
 function makeSquid() {
   const g = new THREE.Group();
-  const head = detail(skin(0x4c3a52, { emissive: 0x0a0208, sheenColor: 0xb07090, iridescence: 0.25, roughness: 0.42 }), 2.8, 0.14, 0.6);
+  const head = detail(skin(0x4c3a52, { emissive: 0x0a0208, sheenColor: 0xb07090, iridescence: 0.25, roughness: 0.42 }), 2.8, 0.14, 0.6, 0.5, [0.35, 0.9, 2.6]);
   const dark = detail(skin(0x34263a, { roughness: 0.4 }), 3, 0.06, 0.35);
   g.add(mesh(G2.dome, head, [0, -0.2, 0], [1.9, 2.15, 1.9]));
   for (let i = 0; i < 4; i++) g.add(mesh(G2.lump, head, [(i - 1.5) * 0.5, 1.5 - Math.abs(i - 1.5) * 0.18, -0.15], [0.3, 0.34, 1.15]));
@@ -363,8 +377,8 @@ function makeSquid() {
 // RAVAGER: an armoured monster with glowing eye-slits, snapping pincers, bone horns and blade arms
 function makeBrute() {
   const g = new THREE.Group();
-  const chitin = detail(new THREE.MeshPhysicalMaterial({ color: 0x3a2622, metalness: 0.15, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.08, emissive: 0x080000 }), 1.6, 0.06, 0.3);
-  const flesh = detail(skin(0x6e3a30, { emissive: 0x0a0202 }), 3, 0.06, 0.4);
+  const chitin = detail(new THREE.MeshPhysicalMaterial({ color: 0x3a2622, metalness: 0.15, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.08, emissive: 0x080000 }), 1.6, 0.06, 0.3, 0.6, [1.2, 0.3, 0.05]);
+  const flesh = detail(skin(0x6e3a30, { emissive: 0x0a0202 }), 3, 0.06, 0.4, 0.5, [2.6, 0.8, 0.1]);
   g.add(mesh(G2.lump, flesh, [0, -0.1, -0.2], [1.9, 1.4, 1.7]));
   for (let i = 0; i < 4; i++) { const pl = mesh(G.dome, chitin, [0, 0.35 - i * 0.05, -1.0 + i * 0.6], [2.05 - i * 0.12, 1.45 - i * 0.1, 0.95]); pl.rotation.x = -0.25; g.add(pl); }
   for (let i = 0; i < 4; i++) { const sp = mesh(G.cone, chitin, [0, 1.6 - i * 0.05, -0.9 + i * 0.55], [0.2, 0.9, 0.2]); sp.rotation.x = -0.5; g.add(sp); }
@@ -397,8 +411,8 @@ function makeBrute() {
 // THE BOSS: a giant armoured Alien Queen with a crest of huge spikes, eight red eyes, a massive jaw and blade arms
 function makeBoss() {
   const g = new THREE.Group();
-  const body = detail(skin(0x2c1f2c, { emissive: 0x0a0208, sheenColor: 0x905070, iridescence: 0.3, clearcoat: 1 }), 0.7, 0.14, 0.45);
-  const chitin = detail(new THREE.MeshPhysicalMaterial({ color: 0x1c1618, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.08, metalness: 0.3, emissive: 0x050002 }), 0.9, 0.09, 0.3);
+  const body = detail(skin(0x2c1f2c, { emissive: 0x0a0208, sheenColor: 0x905070, iridescence: 0.3, clearcoat: 1 }), 0.7, 0.14, 0.45, 0.5, [2.8, 0.2, 1.8]);
+  const chitin = detail(new THREE.MeshPhysicalMaterial({ color: 0x1c1618, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.08, metalness: 0.3, emissive: 0x050002 }), 0.9, 0.09, 0.3, 0.6, [2.2, 0.15, 0.08]);
   g.add(mesh(G2.lump2, body, [0, -0.6, -2.2], [5.0, 4.0, 5.8]));
   for (let i = 0; i < 5; i++) { const pl = mesh(G.dome, chitin, [0, 1.2 - i * 0.2, -5.2 + i * 1.5], [5.0 - i * 0.3, 3.6 - i * 0.25, 2.4]); pl.rotation.x = -0.25; g.add(pl); }
   const pods = [];
@@ -466,9 +480,13 @@ for (const k in MAKERS) { const f = MAKERS[k]; MAKERS[k] = () => shadowy(f()); }
 function makeSaucer() {
   const g = new THREE.Group();
   const prof = [[0, -0.55], [0.9, -0.6], [1.7, -0.45], [2.45, -0.18], [2.85, 0], [2.45, 0.2], [1.6, 0.42], [0.9, 0.52], [0, 0.55]].map(([x, y]) => new THREE.Vector2(x, y));
-  const hull = new THREE.MeshPhysicalMaterial({ color: 0xd5dbe6, metalness: 1, roughness: 0.2, clearcoat: 0.6, clearcoatRoughness: 0.1 });
+  const hull = detail(new THREE.MeshPhysicalMaterial({ color: 0xd5dbe6, metalness: 1, roughness: 0.24, clearcoat: 0.8, clearcoatRoughness: 0.06, anisotropy: 0.8 }), 2.5, 0.004, 0.08, 0.25);
   const body = new THREE.Mesh(new THREE.LatheGeometry(prof, 72), hull); g.add(body);
   const band = mesh(new THREE.TorusGeometry(2.82, 0.07, 10, 90), M.darkMetal); band.rotation.x = Math.PI / 2; g.add(band);
+  // spinning outer energy ring with little fins
+  const spinner = new THREE.Group(); g.add(spinner);
+  spinner.add(mesh(new THREE.TorusGeometry(3.05, 0.02, 6, 90), bright(0.15, 0.8, 1.1)).rotateX(Math.PI / 2));
+  for (let i = 0; i < 16; i++) { const a = i / 16 * TAU, f = mesh(G.box, M.darkMetal, [Math.cos(a) * 3.05, 0, Math.sin(a) * 3.05], [0.32, 0.08, 0.1]); f.rotation.y = -a; spinner.add(f); }
   const panel = mesh(new THREE.TorusGeometry(1.75, 0.05, 8, 72), M.darkMetal, [0, 0.4, 0]); panel.rotation.x = Math.PI / 2; g.add(panel);
   // pilot
   const pilot = new THREE.MeshPhysicalMaterial({ color: 0x4dff6a, roughness: 0.3, clearcoat: 1, emissive: 0x0a3010 });
@@ -495,7 +513,9 @@ function makeSaucer() {
   under.scale.set(4, 2.2, 1); under.position.y = -0.9; g.add(under);
   const light = new THREE.PointLight(0x66ffee, 18, 9, 1.5); light.position.y = -1.2; g.add(light);
   g.userData = { anim: (t) => {
-    rim.rotation.y = t * 1.6;
+    rim.rotation.y = t * 1.6; spinner.rotation.y = -t * 4.5;
+    engine.scale.setScalar(1 + Math.sin(t * 22) * 0.08); light.intensity = 16 + Math.sin(t * 22) * 5;
+    head.position.y = 0.95 + Math.sin(t * 3) * 0.04;
     lamps.forEach((l, i) => l.m.color.copy(l.c).multiplyScalar(Math.floor(t * 8 + i) % 3 === 0 ? 1 : 0.12));
     under.material.opacity = 0.7 + Math.sin(t * 14) * 0.2;
   } };
@@ -550,7 +570,7 @@ class Particles {
   clear() { this.list.length = 0; }
 }
 const fire = new Particles(4000, true, 1.6);
-const smoke = new Particles(900, false, 1.2);
+const smoke = new Particles(2400, false, 1.2);
 
 // debris chunks + shockwave rings
 const debris = [];
@@ -588,6 +608,16 @@ function explode(p, col, size) {
   rings.push({ m: r, t: 0, life: 0.5, max: 9 * size });
   const l = flashLights.reduce((a, b) => a.intensity < b.intensity ? a : b);
   l.position.copy(p); l.intensity = Math.min(450, 350 * size * size); l.color.setRGB(1, 0.6, 0.3);
+}
+// alien arriving through a little portal: a ring and a burst of sparks
+function warpIn(p, col) {
+  const r = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(col[0] * 3, col[1] * 3, col[2] * 3), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+  r.position.copy(p); r.lookAt(camera.position); scene.add(r);
+  rings.push({ m: r, t: 0, life: 0.6, max: 7 });
+  for (let i = 0; i < 18; i++) {
+    const v = V().randomDirection().multiplyScalar(rand(4, 10));
+    fire.add({ x: p.x + v.x * 0.5, y: p.y + v.y * 0.5, z: p.z + v.z * 0.5, vx: -v.x, vy: -v.y, vz: -v.z, drag: 2, life: 0.45, c0: [col[0] * 5, col[1] * 5, col[2] * 5], c1: [1, 1, 1], s0: 0.7, s1: 0.1, a: 1 });
+  }
 }
 function blast(p, kindName, size) {
   explode(p, KIND[kindName] ? KIND[kindName].col : [0.4, 1, 1], size);
@@ -672,6 +702,33 @@ const skyMat = new THREE.ShaderMaterial({
     }`,
 });
 const skyDome = new THREE.Mesh(new THREE.SphereGeometry(2400, 48, 24), skyMat); skyDome.renderOrder = -10; sky.add(skyDome);
+// shimmering aurora curtains rippling across the sky (on the side away from the sun)
+const auroraMat = new THREE.ShaderMaterial({
+  uniforms: { uTime: { value: 0 } }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false,
+  vertexShader: `uniform float uTime; attribute float aBand; varying vec2 vUv; varying float vBand;
+    void main(){ vUv = uv; vBand = aBand;
+      float a = mix(-0.9, 0.9, uv.x) + aBand * 0.7 + 1.35;
+      float R = 1500.0 + aBand * 120.0 + sin(uv.x * 7.0 + uTime * 0.35 + aBand) * 90.0;
+      vec3 p = vec3(cos(a) * R, 260.0 + aBand * 70.0 + uv.y * (260.0 + 60.0 * sin(uv.x * 5.0 + uTime * 0.5)), sin(a) * R);
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }`,
+  fragmentShader: `uniform float uTime; varying vec2 vUv; varying float vBand;
+    void main(){
+      float x = vUv.x, y = vUv.y;
+      float rays = 0.55 + 0.45 * sin(x * 160.0 + sin(x * 23.0 + uTime * 0.9) * 4.0 + uTime * 1.3);
+      rays *= 0.6 + 0.4 * sin(x * 47.0 - uTime * 0.7 + vBand * 3.0);
+      float fade = smoothstep(0.0, 0.18, y) * pow(1.0 - y, 1.6) * smoothstep(0.0, 0.12, x) * smoothstep(1.0, 0.88, x);
+      vec3 col = mix(vec3(0.15, 1.6, 0.7), vec3(1.1, 0.25, 1.4), smoothstep(0.35, 1.0, y));
+      gl_FragColor = vec4(col * rays * fade * 0.55, 1.0);
+    }`,
+});
+{
+  const geos = [];
+  for (let b = 0; b < 3; b++) {
+    const geo = new THREE.PlaneGeometry(1, 1, 160, 1); const p = geo.attributes.position, uv = geo.attributes.uv, band = new Float32Array(p.count).fill(b);
+    geo.setAttribute('aBand', new THREE.BufferAttribute(band, 1));
+    const m = new THREE.Mesh(geo, auroraMat); m.frustumCulled = false; m.renderOrder = -9; sky.add(m);
+  }
+}
 // reflections: shiny things (like your saucer) reflect this sky, the ground and the sun
 {
   const envScene = new THREE.Scene();
@@ -756,7 +813,7 @@ function terrainH(x, z) {
   if (m > 0) h += m * (ridged(x * 0.0045 + 7, z * 0.0045) * 300 + fbm2(x * 0.02, z * 0.02, 3) * 30);
   return Math.min(h, r < 200 ? 1.6 : 1e9);
 }
-const groundMat = detail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0 }), 0.32, 0.55, 0.35);
+const groundMat = detail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0 }), 0.32, 0.55, 0.35, 0.45);
 const ground = (() => {
   const SIZE = 1900, SEG = touchy ? 220 : 330;
   const geo = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG); geo.rotateX(-Math.PI / 2);
@@ -775,10 +832,12 @@ const ground = (() => {
   const m = new THREE.Mesh(geo, groundMat); m.position.y = GROUND_Y; m.receiveShadow = true; scene.add(m);
   return m;
 })();
+const pulsing = [];   // glowing things that throb
+const pulseMat = m => { pulsing.push(m); return m; };
 const GROUND_TINTS = [0xffffff, 0xffd6c4, 0xd4e2ff, 0xfff0c8, 0xe8ddd6, 0xdcd2ee];
 {
   // loose rocks and pebbles lying around (a few rock shapes, copied lots of times)
-  const rockMat = detail(new THREE.MeshStandardMaterial({ color: 0x6a625c, roughness: 0.93 }), 0.9, 0.18, 0.3);
+  const rockMat = detail(new THREE.MeshStandardMaterial({ color: 0x6a625c, roughness: 0.93 }), 0.9, 0.18, 0.3, 0.55);
   const shapes = [];
   for (let k = 0; k < 4; k++) {
     const geo = new THREE.IcosahedronGeometry(1, 3), p = geo.attributes.position, v = V(), o = rand(0, 99);
@@ -798,7 +857,7 @@ const GROUND_TINTS = [0xffffff, 0xffd6c4, 0xd4e2ff, 0xfff0c8, 0xe8ddd6, 0xdcd2ee
     im.castShadow = true; im.receiveShadow = true; scene.add(im);
   }
   // glowing alien crystals poking out of the ground
-  const crystalMats = [[0.2, 1.6, 2.2], [1.9, 0.35, 1.6], [0.35, 1.9, 0.7]].map(c => new THREE.MeshPhysicalMaterial({ color: 0x223040, emissive: new THREE.Color(...c), emissiveIntensity: 1.4, roughness: 0.08, clearcoat: 1, flatShading: true }));
+  const crystalMats = [[0.2, 1.6, 2.2], [1.9, 0.35, 1.6], [0.35, 1.9, 0.7]].map(c => pulseMat({ color: 0x223040, emissive: new THREE.Color(...c), emissiveIntensity: 1.4, roughness: 0.08, clearcoat: 1, flatShading: true }));
   const crystalGeo = new THREE.ConeGeometry(1, 1, 6);
   for (let i = 0; i < 26; i++) {
     const a = rand(0, TAU), r = rand(20, 320), mat = pick(crystalMats);
@@ -822,7 +881,8 @@ edgeRing.rotation.x = Math.PI / 2; edgeRing.position.y = GROUND_Y + 0.3; edgeRin
 // ============================================================
 const rnoise = (x, y, z) => Math.sin(x * 1.7 + y * 0.3) * Math.sin(y * 1.9 + z * 0.7) * Math.sin(z * 1.3 + x * 0.5)
   + 0.5 * Math.sin(x * 3.1 + z * 2.3 + y * 1.1) * Math.sin(y * 2.7 - x * 1.3);
-const bigRockMat = detail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0 }), 0.22, 1.1, 0.3);
+const bigRockMat = detail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0 }), 0.22, 1.1, 0.3, 0.6);
+const lavaRockMat = detail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0 }), 0.3, 1.0, 0.3, 0.8, [5, 1.3, 0.15]);
 function colorRock(geo, base, sc) {
   const p = geo.attributes.position, col = new Float32Array(p.count * 3), c = new THREE.Color(base);
   for (let i = 0; i < p.count; i++) {
@@ -842,14 +902,15 @@ function addBoulder(x, y, z, r, floating) {
     p.setXYZ(i, v.x, v.y, v.z);
   }
   geo.computeVertexNormals(); colorRock(geo, floating ? 0x968d85 : 0x8a8178, 0.12);
-  const m = new THREE.Mesh(geo, bigRockMat); m.castShadow = m.receiveShadow = true;
+  const m = new THREE.Mesh(geo, floating ? lavaRockMat : bigRockMat); m.castShadow = m.receiveShadow = true;
   m.position.set(x, floating ? y : GROUND_Y + r * 0.55, z);
+  if (floating) { const gl = new THREE.PointLight(0xff7a2a, 220, r * 3.2, 2); m.add(gl); }
   m.rotation.set(rand(0, TAU), rand(0, TAU), rand(0, TAU)); scene.add(m);
   boulders.push({ c: m.position, r: r * 1.02, m, spin: floating ? V().set(rand(-0.06, 0.06), rand(-0.1, 0.1), rand(-0.06, 0.06)) : null });
 }
 const tunnels = [];    // rocks with a tunnel bored through them
 const T_IN = 8, T_OUT = 21, T_Y = GROUND_Y + 13;
-const crystalLight = [bright(0.4, 3, 4), bright(3.5, 0.6, 3), bright(0.6, 3.5, 1.2), bright(4, 3, 0.5)];
+const crystalLight = [[0.4, 3, 4], [3.5, 0.6, 3], [0.6, 3.5, 1.2], [4, 3, 0.5]].map(c => { const m = bright(...c); m.userData.base = m.color.clone(); return pulseMat(m); });
 function addTunnel(x, z, yaw, L) {
   const outer = new THREE.Shape(), hole = new THREE.Path();
   for (let i = 0; i < 28; i++) {
@@ -1115,7 +1176,7 @@ function clearWorld() {
   bullets.forEach(b => scene.remove(b.m)); bullets = [];
   shots.forEach(s => scene.remove(s.m)); shots = [];
   rocketsLive.forEach(r => scene.remove(r.g)); rocketsLive = [];
-  boss = null; bossPhase = false;
+  boss = null; bossPhase = false; bossBeam.visible = false;
 }
 function start() {
   audio();
@@ -1188,6 +1249,9 @@ function spawnArea() {
   }
   spawned = true;
 }
+const bossBeam = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 32, 1, true),
+  new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 0.5, 2.4), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+bossBeam.scale.set(7, 300, 7); bossBeam.visible = false; scene.add(bossBeam);
 function bossHP() { return 40 + area * 20; }
 function spawnBoss() {
   bossPhase = true;
@@ -1199,9 +1263,10 @@ function spawnBoss() {
     if (c.distanceTo(ARENA_C) > ARENA_R - 20) c.sub(ARENA_C).setLength(ARENA_R - 20).add(ARENA_C);
     if (!solidAt(c, k.r + 3)) break;
   }
-  const g = makeBoss(); g.position.copy(c); g.scale.setScalar(0.01); scene.add(g);
+  const g = makeBoss(); g.position.copy(c); g.position.y += 110; g.scale.setScalar(0.01); scene.add(g);
   const hp = bossHP();
-  boss = { type: 'boss', g, pos: g.position, home: g.position.clone(), hp, max: hp, state: 'boss', t: 0, age: -1.2,
+  bossBeam.position.set(c.x, GROUND_Y + 150, c.z); bossBeam.visible = true; bossBeam.material.opacity = 1;
+  boss = { type: 'boss', g, pos: g.position, home: g.position.clone(), hp, max: hp, state: 'boss', t: 0, age: 0, entry: 2.4, land: c.clone(),
            ph: rand(0, TAU), flash: 0, shootT: 3, ringT: 7, minionT: 10, vel: V(), chargeT: 0, orbit: rand(0, TAU) };
   enemies.push(boss);
   bannerShow('⚠ BOSS ALIEN! ⚠', 'The Alien Queen is here — blast her!');
@@ -1209,12 +1274,26 @@ function spawnBoss() {
   chargeT = 5;
   hud();
 }
+const FW_COLS = [[3, 0.4, 0.4], [0.4, 3, 0.6], [0.5, 1.2, 3.5], [3, 2.6, 0.4], [3, 0.4, 2.8], [0.4, 3, 3]];
+function firework() {
+  if (state !== 'play') return;
+  const a = player.yaw + rand(-1.2, 1.2), r = rand(45, 90);
+  const p = V().set(player.pos.x - Math.sin(a) * r, player.pos.y + rand(18, 45), player.pos.z - Math.cos(a) * r);
+  const c = pick(FW_COLS), c2 = pick(FW_COLS);
+  for (let i = 0; i < 110; i++) {
+    const v = V().randomDirection().multiplyScalar(rand(14, 20)), cc = i % 3 ? c : c2;
+    fire.add({ x: p.x, y: p.y, z: p.z, vx: v.x, vy: v.y, vz: v.z, drag: 1.6, lift: -5, life: rand(1.2, 2), c0: [cc[0] * 2, cc[1] * 2, cc[2] * 2], c1: [cc[0] * 0.3, cc[1] * 0.3, cc[2] * 0.3], s0: 1.3, s1: 0.3, a: 1 });
+  }
+  const l = flashLights.reduce((x, y) => x.intensity < y.intensity ? x : y); l.position.copy(p); l.intensity = 300; l.color.setRGB(c[0] / 3, c[1] / 3, c[2] / 3);
+  noise(0.5, 0.18, 5000); tone(300, 80, 0.4, 'sine', 0.12);
+}
 function areaCleared() {
   const bonus = 1000 * area;
   score += bonus;
   const extraRocket = rockets < MAX_ROCKETS;
   if (extraRocket) rockets++;
   bannerShow('AREA CLEARED!', '+' + bonus + ' BONUS' + (extraRocket ? '   +1 🚀' : ''));
+  for (let i = 0; i < 10; i++) setTimeout(firework, 150 + i * 260 + rand(0, 150));
   SFX.power();
   spawned = false; clearT = 3;
   hud();
@@ -1244,6 +1323,7 @@ function killEnemy(e, byRocket) {
   score += pts;
   if (!byRocket) chargeRocket();
   floatText(e.pos, (mult > 1 ? 'x2 ' : '') + pts, mult > 1 ? '#ffef5a' : '#fff');
+  if (e.type !== 'boss') hitStop = Math.max(hitStop, e.type === 'brute' ? 0.09 : 0.05);
   e.g.userData.mats.forEach(m => m.emissive && m.emissive.setRGB(0, 0, 0));
   if (e.type === 'boss') { bossDown(e); return; }
   const big = e.type === 'brute';
@@ -1258,10 +1338,11 @@ function killEnemy(e, byRocket) {
 // the boss goes out with a series of HUGE explosions, and takes her helpers with her
 function bossDown(e) {
   const p = e.pos.clone();
+  slowMo = 1.1;
   floatText(p, 'BOSS DEFEATED!', '#ff3df0');
   for (let i = 0; i < 6; i++) setTimeout(() => {
     const q = p.clone().add({ x: rand(-6, 6), y: rand(-5, 5), z: rand(-6, 6) });
-    blast(q, 'boss', i === 5 ? 3 : 1.6); SFX.big(); shake = Math.max(shake, 1.2);
+    blast(q, 'boss', i === 5 ? 2 : 1.1); SFX.big(); shake = Math.max(shake, 1.2);
   }, i * 180);
   throwDebris(p, e.g.userData.mats.concat([M.gold, M.darkMetal]), 26);
   scene.remove(e.g);
@@ -1481,10 +1562,65 @@ function updateDust() {
   dustGeo.attributes.position.needsUpdate = true;
 }
 
+// shooting stars, and now and then a burning meteor that crashes in the distance
+const meteors = [];
+let meteorT = 2;
+function updateSkyFx(dt) {
+  meteorT -= dt;
+  if (meteorT <= 0) {
+    meteorT = rand(1.5, 4.5);
+    const crash = Math.random() < 0.3, a = rand(0, TAU), d = crash ? rand(260, 380) : rand(500, 800);
+    const start = V().set(player.pos.x + Math.cos(a) * d, player.pos.y + (crash ? 260 : rand(250, 420)), player.pos.z + Math.sin(a) * d);
+    const dir = V().set(-Math.sin(a) + rand(-0.6, 0.6), crash ? -1.1 : rand(-0.45, -0.15), Math.cos(a) + rand(-0.6, 0.6)).normalize();
+    meteors.push({ p: start, v: dir.multiplyScalar(crash ? 160 : rand(300, 450)), life: crash ? 4 : rand(0.8, 1.4), crash, big: crash ? 1 : rand(0.4, 0.8) });
+  }
+  for (let i = meteors.length - 1; i >= 0; i--) {
+    const m = meteors[i]; m.life -= dt; m.p.addScaledVector(m.v, dt);
+    const n = Math.ceil(dt * 90);
+    for (let k = 0; k < n; k++) {
+      const q = m.p.clone().addScaledVector(m.v, -dt * k / n);
+      fire.add({ x: q.x, y: q.y, z: q.z, vx: rand(-2, 2), vy: rand(-2, 2), vz: rand(-2, 2), drag: 1, life: m.crash ? 1.2 : 0.5,
+        c0: m.crash ? [5, 2.2, 0.6] : [4, 4, 5], c1: [0.4, 0.1, 0.05], s0: 30 * m.big, s1: 4, a: 0.9 });
+    }
+    if (m.crash && Math.random() < dt * 30) smoke.add({ x: m.p.x, y: m.p.y, z: m.p.z, vx: 0, vy: 0, vz: 0, drag: 1, lift: 0.5, life: 3, c0: [0.2, 0.17, 0.16], c1: [0.08, 0.08, 0.09], s0: 8, s1: 30, a: 0.35, fadeIn: true });
+    const groundY = GROUND_Y + terrainH(m.p.x, m.p.z);
+    if (m.crash && m.p.y <= groundY) {
+      m.p.y = groundY;
+      explode(m.p, [1, 0.5, 0.15], 4);
+      const r = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 2, 0.6), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+      r.position.copy(m.p); r.position.y += 1; r.rotation.x = -Math.PI / 2; scene.add(r); rings.push({ m: r, t: 0, life: 1.4, max: 90 });
+      for (let k = 0; k < 40; k++) smoke.add({ x: m.p.x + rand(-6, 6), y: m.p.y + rand(0, 6), z: m.p.z + rand(-6, 6), vx: rand(-12, 12), vy: rand(4, 18), vz: rand(-12, 12), drag: 0.9, lift: 1.2, life: rand(3, 5), c0: [0.3, 0.24, 0.2], c1: [0.1, 0.09, 0.09], s0: 10, s1: 40, a: 0.5, fadeIn: true });
+      const dist = m.p.distanceTo(player.pos);
+      shake = Math.max(shake, clamp(1.6 - dist / 300, 0.2, 1.2));
+      setTimeout(() => { tone(60, 25, 1.4, 'sine', 0.25 * clamp(300 / dist, 0.3, 1)); noise(1.5, 0.3 * clamp(300 / dist, 0.3, 1), 900); }, dist * 2);
+      m.life = 0;
+    }
+    if (m.life <= 0) meteors.splice(i, 1);
+  }
+}
+// whirling dust devils that wander across the ground
+const devils = [0, 1, 2].map(i => ({ p: V().set(rand(-120, 120), 0, rand(-120, 120)), v: V().set(rand(-1, 1), 0, rand(-1, 1)).setLength(6), a: 0, h: rand(22, 34) }));
+function updateDevils(dt) {
+  for (const d of devils) {
+    d.v.applyAxisAngle(UP, rand(-0.6, 0.6) * dt); d.p.addScaledVector(d.v, dt);
+    if (Math.hypot(d.p.x, d.p.z) > 150) d.v.set(-d.p.x, 0, -d.p.z).setLength(6);
+    if (d.p.distanceTo(player.pos) > 260) continue;
+    const gy = GROUND_Y + terrainH(d.p.x, d.p.z);
+    for (let k = 0; k < 3; k++) {
+      d.a += 0.9;
+      const hh = Math.pow(Math.random(), 1.6) * d.h, r = 1 + hh * 0.3, ca = Math.cos(d.a), sa = Math.sin(d.a);
+      smoke.add({ x: d.p.x + ca * r, y: gy + hh, z: d.p.z + sa * r, vx: -sa * r * 3 + d.v.x, vy: 3 + hh * 0.1, vz: ca * r * 3 + d.v.z, drag: 0.4, lift: 0.6, life: rand(1.2, 2),
+        c0: [0.5, 0.44, 0.38], c1: [0.3, 0.27, 0.24], s0: 1.5 + hh * 0.15, s1: 3 + hh * 0.25, a: 0.22, fadeIn: true });
+    }
+  }
+}
 function update(dt) {
   time += dt;
   shake = Math.max(0, shake - dt * 2.5);
   planet.rotation.y += dt * 0.01; moon.rotation.y += dt * 0.03;
+  updateSkyFx(dt); updateDevils(dt);
+  auroraMat.uniforms.uTime.value = time;
+  pulsing.forEach((m, i) => { const k = 0.65 + 0.5 * Math.sin(time * 2.2 + i * 1.3) + 0.25 * Math.sin(time * 7.1 + i); if (m.isMeshBasicMaterial) m.color.copy(m.userData.base).multiplyScalar(k); else m.emissiveIntensity = 1.4 * k; });
   for (const b of boulders) if (b.spin) { b.m.rotation.x += b.spin.x * dt; b.m.rotation.y += b.spin.y * dt; b.m.rotation.z += b.spin.z * dt; }
 
   // effects
@@ -1541,6 +1677,12 @@ function update(dt) {
     // saucer leans into turns and tips forward when it speeds up
     player.bank += (inp.turn * 0.45 - player.bank) * Math.min(1, dt * 5);
     saucer.position.copy(player.pos);
+    // glowing engine exhaust streaming out behind the saucer
+    const spd = player.vel.length();
+    if (Math.random() < dt * (15 + spd * 3)) {
+      fire.add({ x: player.pos.x + rand(-0.4, 0.4), y: player.pos.y - 0.5, z: player.pos.z + rand(-0.4, 0.4), vx: -player.vel.x * 0.3 + rand(-1, 1), vy: -3 + rand(-1, 1), vz: -player.vel.z * 0.3 + rand(-1, 1),
+        drag: 2, life: rand(0.35, 0.7), c0: [0.6, 3, 4], c1: [0.1, 0.2, 0.6], s0: 1.1, s1: 0.1, a: 0.9 });
+    }
     saucer.rotation.set(-0.16 * inp.fwd - 0.08 * inp.lift, player.yaw, player.bank);
     saucer.visible = !(player.inv > 0 && Math.floor(time * 14) % 2 === 0);
 
@@ -1560,6 +1702,7 @@ function update(dt) {
       else if (g === 2) { for (const s of [-1, 1]) fireBolt(from.clone().addScaledVector(rightV, s * 0.9), dir); }
       else { fireBolt(from, dir); for (const s of [-1, 1]) fireBolt(from.clone().addScaledVector(rightV, s * 0.9), dir.clone().applyAxisAngle(UP, s * 0.05)); }
       SFX.shoot();
+      fire.add({ x: from.x, y: from.y, z: from.z, vx: player.vel.x, vy: player.vel.y, vz: player.vel.z, drag: 0, life: 0.07, c0: [3, 6, 8], c1: [0.6, 1.5, 2], s0: 2.6, s1: 0.8, a: 1 });
     }
   }
   updateDust();
@@ -1582,6 +1725,7 @@ function update(dt) {
       const mid = tmp.copy(b.prev).add(b.m.position).multiplyScalar(0.5);
       if (b.m.position.distanceTo(e.pos) < R || mid.distanceTo(e.pos) < R) {
         b.dead = true; e.hp--; e.flash = 0.09;
+        e.hitT = 0.35; e.knock = (e.knock || V()).copy(b.v).setLength(e.type === 'boss' ? 1.5 : 9);
         sparks(b.m.position, KIND[e.type].col);
         if (e.hp <= 0) killEnemy(e); else SFX.hit();
         break;
@@ -1616,6 +1760,26 @@ function enemyShot(from, d, off, spd, kind, big) {
   shots.push({ m, v: d.clone().multiplyScalar(spd), r: big ? 0.8 : 0.42, t: 0 });
 }
 function updateBoss(e, dt, dist, active, lvl) {
+  if (e.entry > 0) {
+    // falling out of the sky inside a beam of light...
+    e.entry -= dt;
+    const k = 1 - Math.max(0, e.entry) / 2.4;
+    e.pos.copy(e.land); e.pos.y += 110 * (1 - k * k);
+    e.g.lookAt(player.pos); e.g.rotateZ(Math.sin(e.t * 9) * 0.15 * (1 - k));
+    bossBeam.material.opacity = 0.5 + Math.sin(e.t * 30) * 0.2; bossBeam.scale.x = bossBeam.scale.z = 7 + Math.sin(e.t * 12) * 1.5;
+    if (Math.random() < dt * 40) fire.add({ x: e.pos.x + rand(-7, 7), y: e.pos.y + rand(-8, 8), z: e.pos.z + rand(-7, 7), vx: 0, vy: rand(10, 30), vz: 0, drag: 0.5, life: 0.8, c0: [3, 0.6, 2.4], c1: [0.4, 0.05, 0.3], s0: 2.5, s1: 0.4, a: 1 });
+    if (e.entry <= 0) {
+      // ...KABOOM, she lands!
+      const r = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 0.6, 2.4), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+      r.position.copy(e.pos); r.rotation.x = -Math.PI / 2; scene.add(r); rings.push({ m: r, t: 0, life: 1.1, max: 70 });
+      explode(e.pos, [1, 0.3, 0.9], 2.2);
+      for (let i = 0; i < 60; i++) { const a = rand(0, TAU), v = rand(10, 30);
+        smoke.add({ x: e.pos.x, y: Math.max(GROUND_Y + 2, e.pos.y - 6), z: e.pos.z, vx: Math.cos(a) * v, vy: rand(0, 4), vz: Math.sin(a) * v, drag: 1.4, lift: 0.4, life: rand(1.5, 2.8), c0: [0.32, 0.28, 0.26], c1: [0.12, 0.11, 0.1], s0: 4, s1: 12, a: 0.45, fadeIn: true }); }
+      SFX.roar(); SFX.big(); shake = Math.max(shake, 2.2);
+    }
+    return;
+  }
+  if (bossBeam.visible) { bossBeam.material.opacity -= dt * 1.2; if (bossBeam.material.opacity <= 0) bossBeam.visible = false; }
   // circle around you at a distance, bobbing up and down
   e.orbit += dt * (0.18 + lvl * 0.01);
   const R = 42;
@@ -1671,6 +1835,16 @@ function updateEnemies(dt, active) {
   for (const e of enemies) {
     e.t += dt; e.age += dt; e.flash -= dt;
     e.g.scale.setScalar(e.type === 'boss' ? clamp(e.age / 2, 0.01, 1) * 1.3 : clamp(e.age / 0.8, 0.01, 1));
+    if (e.age >= 0 && !e.warped) { e.warped = true; if (e.type !== 'boss' && e.pos.distanceTo(player.pos) < 220) warpIn(e.pos, KIND[e.type].col); }
+    if (e.hitT > 0) {
+      e.hitT -= dt; const w = Math.sin(e.hitT * 50) * e.hitT * 0.9;
+      e.g.scale.x *= 1 + w; e.g.scale.y *= 1 - w; e.g.scale.z *= 1 + w;
+      e.pos.addScaledVector(e.knock, dt); e.knock.multiplyScalar(Math.exp(-7 * dt));
+    }
+    if (e.state === 'charge' && Math.random() < dt * 30) {
+      const c = KIND[e.type].col;
+      fire.add({ x: e.pos.x + rand(-0.6, 0.6), y: e.pos.y + rand(-0.6, 0.6), z: e.pos.z + rand(-0.6, 0.6), vx: 0, vy: 0, vz: 0, drag: 1, life: 0.5, c0: [c[0] * 3, c[1] * 3, c[2] * 3], c1: [0.4, 0.05, 0.05], s0: 1.4, s1: 0.2, a: 0.8 });
+    }
     e.g.userData.anim(e.t);
     for (const m of e.g.userData.mats) if (m.emissive) {
       if (!m.userData.base) m.userData.base = m.emissive.clone();
@@ -1759,9 +1933,12 @@ function resize() {
 addEventListener('resize', resize);
 
 let last = performance.now(), hudT = 0;
+let hitStop = 0, slowMo = 0;   // tiny freeze on each kill, slow motion when a boss dies
 const tmpSun = V();
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  let dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (hitStop > 0) { hitStop -= dt; dt *= 0.06; } else if (slowMo > 0) { slowMo -= dt; dt *= 0.3; }
+  U_TIME.value += dt;
   if (!paused) update(dt);
   updateCamera(dt);
   if (state === 'play') { drawRadar(); hudT -= dt; if (hudT <= 0) { hudT = 0.25; hud(); } }
