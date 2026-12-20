@@ -233,128 +233,223 @@ const KIND = {
   boss:  { r: 9.5, hp: 60, pts: 5000, col: [1, 0.3, 0.9] },
 };
 
+// ---- parts for building creepy, realistic creatures ----
+const onoise = (x, y, z) => Math.sin(x * 1.7 + y * 0.3) * Math.sin(y * 1.9 + z * 0.7) * Math.sin(z * 1.3 + x * 0.5)
+  + 0.5 * Math.sin(x * 3.1 + z * 2.3 + y * 1.1) * Math.sin(y * 2.7 - x * 1.3) + 0.25 * Math.sin(x * 6.3 - y * 5.1 + z * 4.7);
+// lumpy, fleshy version of a shape
+function organic(geo, amp, f, seed) {
+  const p = geo.attributes.position, v = V();
+  for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); v.multiplyScalar(1 + amp * onoise(v.x * f + seed, v.y * f + seed * 0.7, v.z * f - seed)); p.setXYZ(i, v.x, v.y, v.z); }
+  geo.computeVertexNormals(); return geo;
+}
+const skin = (color, o = {}) => new THREE.MeshPhysicalMaterial(Object.assign({ color, roughness: 0.5, clearcoat: 0.9, clearcoatRoughness: 0.22, sheen: 0.4, sheenColor: 0x887080 }, o));
+Object.assign(M, {
+  fang: new THREE.MeshPhysicalMaterial({ color: 0xe6dab4, roughness: 0.3, clearcoat: 0.7 }),
+  bone: new THREE.MeshPhysicalMaterial({ color: 0xbfb08a, roughness: 0.45, clearcoat: 0.4 }),
+  gum: new THREE.MeshPhysicalMaterial({ color: 0x4a0c12, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.05 }),
+  throat: new THREE.MeshBasicMaterial({ color: 0x080002 }),
+  redEye: bright(7, 0.45, 0.12),
+  amberEye: bright(6, 2.4, 0.15),
+  slitEye: new THREE.MeshPhysicalMaterial({ color: 0x3a3000, emissive: new THREE.Color(1.6, 1.15, 0.1), roughness: 0.1, clearcoat: 1 }),
+  pod: bright(4.5, 1.6, 0.25),
+});
+const G2 = {
+  lump: organic(new THREE.SphereGeometry(1, 48, 32), 0.07, 3.2, 1),
+  lump2: organic(new THREE.SphereGeometry(1, 48, 32), 0.06, 2.2, 7),
+  dome: organic(new THREE.SphereGeometry(1, 48, 28, 0, TAU, 0, Math.PI * 0.62), 0.06, 2.6, 4),
+  ring: new THREE.TorusGeometry(1, 0.28, 12, 32),
+};
+// a row of fangs along a curved jaw line. dir -1 = pointing down, 1 = up
+function fangRow(parent, n, w, y, z, len, dir, bend = 0.35) {
+  for (let i = 0; i < n; i++) {
+    const t = n === 1 ? 0.5 : i / (n - 1), x = (t - 0.5) * 2 * w;
+    const l = len * (0.65 + 0.7 * Math.sin(t * Math.PI)) * rand(0.8, 1.15);
+    const f = mesh(G.cone, M.fang, [x, y + dir * l * 0.45, z - (x / w) * (x / w) * w * bend], [len * 0.2, l, len * 0.2]);
+    if (dir < 0) f.rotation.x = Math.PI;
+    f.rotation.x += dir * 0.15; parent.add(f);
+  }
+}
+// a jointed leg / arm: returns the two pivots so it can be animated
+function limb(parent, mat, pos, len1, len2, w, tipMat, tipLen) {
+  const hip = new THREE.Group(); hip.position.set(...pos); parent.add(hip);
+  hip.add(mesh(G.taper, mat, [0, -len1 / 2, 0], [w, len1, w]));
+  const knee = new THREE.Group(); knee.position.y = -len1; hip.add(knee);
+  knee.add(mesh(G.sphereLo, mat, [0, 0, 0], w * 1.15));
+  knee.add(mesh(G.taper, mat, [0, -len2 / 2, 0], [w * 0.8, len2, w * 0.8]));
+  if (tipMat) { const tip = mesh(G.cone, tipMat, [0, -len2 - tipLen / 2 + 0.05, 0], [w * 0.7, tipLen, w * 0.7]); tip.rotation.x = Math.PI; knee.add(tip); }
+  return { hip, knee };
+}
+
+// CRAWLER: a six-legged spider-beast with a cluster of red eyes and a snapping jaw full of fangs
 function makeBlob() {
   const g = new THREE.Group();
-  const body = detail(new THREE.MeshPhysicalMaterial({ color: 0x2fc44a, roughness: 0.45, clearcoat: 0.8, clearcoatRoughness: 0.15, emissive: 0x031a06, sheen: 0.6, sheenColor: 0x9dff9d }), 2.2, 0.035, 0.3);
-  const dark = detail(new THREE.MeshPhysicalMaterial({ color: 0x1c8a33, roughness: 0.4, clearcoat: 0.8 }), 3, 0.03, 0.25);
-  const b = mesh(G.sphere, body, [0, 0, 0], [1.8, 1.7, 1.7]); g.add(b);
-  const feet = [];
-  for (let i = -1; i <= 1; i++) { const f = mesh(G.sphereLo, dark, [i * 0.9, -1.5, 0.3], 0.5); g.add(f); feet.push(f); }
-  addEyes(g, [-0.62, 0.62], 0.35, 1.32, 0.5);
-  const tips = [];
-  for (const s of [-1, 1]) {
-    const st = mesh(G.cyl, dark, [s * 0.8, 1.95, 0], [0.08, 1.1, 0.08]); st.rotation.z = -s * 0.35; g.add(st);
-    const tip = mesh(G.sphereLo, M.glowYellow, [s * 1.0, 2.5, 0], 0.22); g.add(tip); tips.push(tip);
+  const body = detail(skin(0x5a6248, { emissive: 0x040602, sheenColor: 0xa0a878 }), 3.5, 0.08, 0.45);
+  const dark = detail(skin(0x2c2822, { roughness: 0.38 }), 4, 0.05, 0.3);
+  const torso = mesh(G2.lump, body, [0, 0.15, -0.45], [1.3, 1.0, 1.55]); g.add(torso);
+  const head = new THREE.Group(); head.position.set(0, 0.2, 0.95); g.add(head);
+  head.add(mesh(G2.lump, body, [0, 0.22, 0.1], [0.92, 0.6, 0.85]));
+  head.add(mesh(G.sphere, M.gum, [0, -0.12, 0.35], [0.7, 0.32, 0.55]));
+  head.add(mesh(G.sphereLo, M.throat, [0, -0.12, 0.62], [0.42, 0.2, 0.15]));
+  fangRow(head, 8, 0.6, -0.02, 0.85, 0.42, -1);
+  const jaw = new THREE.Group(); jaw.position.set(0, -0.1, -0.1); head.add(jaw);
+  jaw.add(mesh(G2.lump, dark, [0, -0.22, 0.5], [0.78, 0.26, 0.72]));
+  fangRow(jaw, 7, 0.5, -0.08, 1.02, 0.36, 1);
+  const eyes = [];
+  for (const [x, y, z, r] of [[-0.32, 0.55, 0.72, 0.15], [0.32, 0.55, 0.72, 0.15], [-0.6, 0.42, 0.55, 0.1], [0.6, 0.42, 0.55, 0.1],
+                              [-0.16, 0.76, 0.6, 0.08], [0.16, 0.76, 0.6, 0.08], [-0.45, 0.68, 0.45, 0.07], [0.45, 0.68, 0.45, 0.07]]) {
+    const e = mesh(G.sphereLo, M.redEye, [x, y, z], r); head.add(e); eyes.push(e);
   }
-  const m = mesh(G.torus, M.mouth, [0, -0.45, 1.55], [0.42, 0.42, 0.42]); m.rotation.z = Math.PI; g.add(m);
+  for (let i = 0; i < 6; i++) { const sp = mesh(G.cone, dark, [0, 1.05 - i * 0.06, 0.5 - i * 0.42], [0.14, 0.75 - i * 0.07, 0.14]); sp.rotation.x = -0.55; g.add(sp); }
+  const legs = [];
+  for (const s of [-1, 1]) for (let k = 0; k < 3; k++) {
+    const L = limb(g, dark, [s * 0.95, 0.05, 0.5 - k * 0.7], 1.1, 1.9, 0.12, M.bone, 0.35);
+    L.base = -s * (1 - k) * 0.55; L.s = s; L.ph = k * 2.1 + (s > 0 ? 0 : Math.PI);
+    L.hip.rotation.order = 'YXZ'; legs.push(L);
+  }
   g.userData = { mats: [body, dark], anim: (t) => {
-    feet.forEach((f, i) => f.position.y = -1.5 + Math.sin(t * 10 + i * 2) * 0.18);
-    const sq = 1 + Math.sin(t * 7) * 0.05; b.scale.set(1.8 * sq, 1.7 / sq, 1.7 * sq);
-    tips.forEach((tp, i) => tp.position.y = 2.5 + Math.sin(t * 6 + i * 3) * 0.12);
+    jaw.rotation.x = 0.12 + Math.max(0, Math.sin(t * 3.2)) * 0.55;
+    const br = 1 + Math.sin(t * 4) * 0.04; torso.scale.set(1.3 * br, 1.0 * br, 1.55);
+    legs.forEach(L => { const w = Math.sin(t * 11 + L.ph);
+      L.hip.rotation.y = L.base + w * 0.22; L.hip.rotation.z = L.s * (2.15 + Math.max(0, w) * 0.25); L.knee.rotation.z = -L.s * (1.85 + Math.max(0, w) * 0.2); });
+    eyes.forEach((e, i) => e.visible = Math.sin(t * 1.3 + i * 1.7) > -0.97);
   } };
   return g;
 }
 
+// STALKER: a floating brain-creature with slit eyes, a round mouth of spinning fangs and hooked tentacles
 function makeSquid() {
   const g = new THREE.Group();
-  const head = detail(new THREE.MeshPhysicalMaterial({ color: 0x8e3ad8, roughness: 0.4, clearcoat: 0.9, clearcoatRoughness: 0.12, emissive: 0x12031f, iridescence: 0.4, sheen: 0.5, sheenColor: 0xe0a0ff }), 1.8, 0.04, 0.35);
-  const dark = detail(new THREE.MeshPhysicalMaterial({ color: 0x5e1ca0, roughness: 0.4, clearcoat: 0.8 }), 3, 0.03, 0.3);
-  g.add(mesh(G.dome, head, [0, -0.2, 0], [1.9, 2.1, 1.9]));
-  g.add(mesh(G.sphere, dark, [0, -0.85, 0], [1.82, 0.38, 1.82]));
-  addEyes(g, [0], 0.45, 1.25, 0.78);
-  for (const [x, y, z, r] of [[-1.1, 1.1, 0.9, 0.22], [1.0, 1.35, 0.8, 0.18], [0.2, 1.75, 0.6, 0.15], [-0.4, 1.6, -0.9, 0.2], [1.3, 0.6, -0.8, 0.2]]) g.add(mesh(G.sphereLo, dark, [x, y, z], r));
+  const head = detail(skin(0x4c3a52, { emissive: 0x0a0208, sheenColor: 0xb07090, iridescence: 0.25, roughness: 0.42 }), 2.8, 0.14, 0.6);
+  const dark = detail(skin(0x34263a, { roughness: 0.4 }), 3, 0.06, 0.35);
+  g.add(mesh(G2.dome, head, [0, -0.2, 0], [1.9, 2.15, 1.9]));
+  for (let i = 0; i < 4; i++) g.add(mesh(G2.lump, head, [(i - 1.5) * 0.5, 1.5 - Math.abs(i - 1.5) * 0.18, -0.15], [0.3, 0.34, 1.15]));
+  g.add(mesh(G2.lump, dark, [0, -0.85, 0], [1.85, 0.4, 1.85]));
+  for (const s of [-1, 1]) {
+    const eye = mesh(G.sphere, M.slitEye, [s * 0.68, 0.4, 1.5], [0.4, 0.26, 0.2]); eye.rotation.z = s * 0.4;
+    eye.add(mesh(G.box, M.pupil, [0, 0, 0.85], [0.16, 0.95, 0.3])); g.add(eye);
+    const brow = mesh(G2.lump, dark, [s * 0.68, 0.7, 1.45], [0.55, 0.16, 0.3]); brow.rotation.z = -s * 0.45; g.add(brow);
+  }
+  const mouth = new THREE.Group(); mouth.position.set(0, -0.45, 1.45); mouth.rotation.x = 0.35; g.add(mouth);
+  mouth.add(mesh(G2.ring, M.gum, [0, 0, 0], [0.52, 0.52, 0.7]));
+  mouth.add(mesh(G.sphereLo, M.throat, [0, 0, -0.08], [0.45, 0.45, 0.12]));
+  const fangs = new THREE.Group(); mouth.add(fangs);
+  for (let i = 0; i < 14; i++) {
+    const a = i / 14 * TAU, f = mesh(G.cone, M.fang, [Math.cos(a) * 0.36, Math.sin(a) * 0.36, 0.06], [0.06, 0.3, 0.06]);
+    f.rotation.z = a + Math.PI / 2; fangs.add(f);
+  }
   const tents = [];
-  for (let i = 0; i < 6; i++) {
-    const a = i / 6 * TAU + 0.3;
-    let parent = new THREE.Group(); parent.position.set(Math.cos(a) * 1.15, -0.95, Math.sin(a) * 1.15); g.add(parent);
-    const chain = [];
-    let w = 0.28;
-    for (let k = 0; k < 3; k++) {
-      const seg = mesh(G.taper, dark, [0, -0.45, 0], [w, 0.95, w]);
-      const piv = new THREE.Group(); piv.add(seg); parent.add(piv); chain.push(piv);
-      const next = new THREE.Group(); next.position.y = -0.9; piv.add(next); parent = next; w *= 0.72;
+  for (let i = 0; i < 8; i++) {
+    const a = i / 8 * TAU + 0.2;
+    let parent = new THREE.Group(); parent.position.set(Math.cos(a) * 1.1, -0.95, Math.sin(a) * 1.1); g.add(parent);
+    const chain = []; let w = 0.26;
+    for (let k = 0; k < 4; k++) {
+      const piv = new THREE.Group(); piv.add(mesh(G.taper, dark, [0, -0.42, 0], [w, 0.9, w])); parent.add(piv); chain.push(piv);
+      const next = new THREE.Group(); next.position.y = -0.85; piv.add(next); parent = next; w *= 0.75;
     }
-    const tip = mesh(G.sphereLo, M.glowYellow, [0, -0.05, 0], 0.13); parent.add(tip);
+    const hook = mesh(G.cone, M.bone, [0, -0.15, 0.08], [0.07, 0.4, 0.07]); hook.rotation.x = Math.PI - 0.6; parent.add(hook);
     tents.push({ chain, a });
   }
   g.userData = { mats: [head, dark], anim: (t) => {
+    fangs.rotation.z = t * 1.5;
+    const m = 1 + Math.sin(t * 5) * 0.12; mouth.scale.set(m, m, 1);
     tents.forEach((tn, i) => tn.chain.forEach((p, k) => {
-      p.rotation.x = Math.sin(t * 4 + i + k * 0.9) * 0.35 * Math.sin(tn.a) + (k === 0 ? 0.3 * Math.sin(tn.a) : 0);
-      p.rotation.z = Math.cos(t * 4 + i + k * 0.9) * 0.35 * Math.cos(tn.a) - (k === 0 ? 0.3 * Math.cos(tn.a) : 0);
+      p.rotation.x = Math.sin(t * 5.5 + i + k * 1.1) * 0.4 * Math.sin(tn.a) + (k === 0 ? 0.35 * Math.sin(tn.a) : 0);
+      p.rotation.z = Math.cos(t * 5.5 + i + k * 1.1) * 0.4 * Math.cos(tn.a) - (k === 0 ? 0.35 * Math.cos(tn.a) : 0);
     }));
   } };
   return g;
 }
 
-const bruteBodyGeo = new RoundedBoxGeometry(4.2, 3.2, 3, 5, 0.75);
-const brutePlateGeo = new RoundedBoxGeometry(3.4, 0.9, 0.5, 3, 0.2);
+// RAVAGER: an armoured monster with glowing eye-slits, snapping pincers, bone horns and blade arms
 function makeBrute() {
   const g = new THREE.Group();
-  const body = detail(new THREE.MeshPhysicalMaterial({ color: 0xc8262a, metalness: 0.55, roughness: 0.38, clearcoat: 0.6, emissive: 0x1a0000 }), 1.4, 0.025, 0.25);
-  g.add(new THREE.Mesh(bruteBodyGeo, body));
-  g.add(mesh(brutePlateGeo, M.darkMetal, [0, -0.85, 1.35]));
+  const chitin = detail(new THREE.MeshPhysicalMaterial({ color: 0x3a2622, metalness: 0.15, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.08, emissive: 0x080000 }), 1.6, 0.06, 0.3);
+  const flesh = detail(skin(0x6e3a30, { emissive: 0x0a0202 }), 3, 0.06, 0.4);
+  g.add(mesh(G2.lump, flesh, [0, -0.1, -0.2], [1.9, 1.4, 1.7]));
+  for (let i = 0; i < 4; i++) { const pl = mesh(G.dome, chitin, [0, 0.35 - i * 0.05, -1.0 + i * 0.6], [2.05 - i * 0.12, 1.45 - i * 0.1, 0.95]); pl.rotation.x = -0.25; g.add(pl); }
+  for (let i = 0; i < 4; i++) { const sp = mesh(G.cone, chitin, [0, 1.6 - i * 0.05, -0.9 + i * 0.55], [0.2, 0.9, 0.2]); sp.rotation.x = -0.5; g.add(sp); }
+  const head = new THREE.Group(); head.position.set(0, 0.25, 1.45); g.add(head);
+  head.add(mesh(G2.lump, chitin, [0, 0.1, 0.25], [1.15, 0.85, 0.95]));
+  head.add(mesh(G.sphere, M.gum, [0, -0.35, 0.75], [0.7, 0.3, 0.4]));
+  fangRow(head, 9, 0.6, -0.25, 1.08, 0.38, -1, 0.5);
+  fangRow(head, 8, 0.52, -0.55, 1.0, 0.3, 1, 0.5);
+  for (const [x, r] of [[-0.62, -0.4], [-0.25, -0.15], [0.25, 0.15], [0.62, 0.4]]) { const e = mesh(G.sphereLo, M.amberEye, [x, 0.42, 1.08 - Math.abs(x) * 0.25], [0.2, 0.06, 0.08]); e.rotation.z = r; head.add(e); }
+  const pincers = [];
   for (const s of [-1, 1]) {
-    g.add(mesh(G.sphereLo, M.glowOrange, [s * 0.85, 0.45, 1.42], 0.36));
-    const brow = mesh(G.box, M.darkMetal, [s * 0.85, 1.0, 1.5], [1.15, 0.24, 0.35]); brow.rotation.z = -s * 0.42; g.add(brow);
-    const horn = mesh(G.cone, M.gold, [s * 1.45, 2.15, 0], [0.42, 1.7, 0.42]); horn.rotation.z = -s * 0.5; g.add(horn);
+    const pv = new THREE.Group(); pv.position.set(s * 0.65, -0.35, 1.0); head.add(pv);
+    const p1 = mesh(G.cone, M.bone, [0, 0, 0.75], [0.2, 1.6, 0.2]); p1.rotation.x = Math.PI / 2; p1.rotation.z = -s * 0.25; pv.add(p1);
+    pincers.push({ pv, s });
+    const horn = mesh(G.cone, M.bone, [s * 0.7, 1.15, -0.1], [0.28, 1.9, 0.28]); horn.rotation.set(-0.75, 0, -s * 0.45); head.add(horn);
   }
-  for (let i = 0; i < 6; i++) { const t = mesh(G.cone, M.tooth, [-1.1 + i * 0.44, -0.12, 1.5], [0.17, 0.45, 0.17]); t.rotation.x = Math.PI; g.add(t); }
-  const claws = [];
+  const arms = [];
   for (const s of [-1, 1]) {
-    const arm = new THREE.Group(); arm.position.set(s * 2.4, -0.2, 0.3); g.add(arm);
-    arm.add(mesh(G.sphere, M.darkMetal, [s * 0.35, 0, 0], 0.75));
-    for (const k of [-1, 1]) { const p = mesh(G.cone, M.gold, [s * 0.75, k * 0.35, 0.45], [0.22, 0.8, 0.22]); p.rotation.x = Math.PI / 2; p.rotation.z = k * 0.4; arm.add(p); }
-    claws.push(arm);
+    const L = limb(g, chitin, [s * 1.9, 0.6, 0.6], 1.4, 1.6, 0.2, M.bone, 1.3);
+    L.s = s; arms.push(L);
   }
-  g.userData = { mats: [body], anim: (t) => {
-    claws.forEach((c, i) => { c.position.y = -0.2 + Math.sin(t * 4 + i * Math.PI) * 0.35; c.rotation.z = Math.sin(t * 4 + i) * 0.2; });
+  g.userData = { mats: [chitin, flesh], anim: (t) => {
+    pincers.forEach(p => p.pv.rotation.y = p.s * (0.15 + Math.max(0, Math.sin(t * 4)) * 0.45));
+    arms.forEach((L, i) => { const w = Math.sin(t * 2.5 + i * Math.PI);
+      L.hip.rotation.z = L.s * (2.5 + w * 0.15); L.hip.rotation.x = -0.4; L.knee.rotation.x = 1.2 + Math.max(0, w) * 0.9; });
   } };
   return g;
 }
-// THE BOSS: a giant one-eyed alien queen with a spiky gold crown and huge tentacles
+
+// THE BOSS: a giant armoured Alien Queen with a crest of huge spikes, eight red eyes, a massive jaw and blade arms
 function makeBoss() {
   const g = new THREE.Group();
-  const body = detail(new THREE.MeshPhysicalMaterial({ color: 0x8a1670, roughness: 0.35, clearcoat: 0.9, clearcoatRoughness: 0.15, emissive: 0x1a0014, iridescence: 0.5, sheen: 0.5, sheenColor: 0xff9ae0 }), 0.7, 0.08, 0.35);
-  const dark = detail(new THREE.MeshPhysicalMaterial({ color: 0x4a0b44, roughness: 0.45, clearcoat: 0.6, emissive: 0x0a0006 }), 1.2, 0.06, 0.3);
-  const b = mesh(G.sphere, body, [0, 0, 0], [6.2, 5.2, 5.8]); g.add(b);
-  g.add(mesh(G.sphere, dark, [0, -3.6, 0], [5.4, 1.4, 5.2]));
-  // one giant eye
-  const eye = mesh(G.sphere, M.eyeWhite, [0, 1.0, 4.6], 2.4);
-  const pupil = mesh(G.sphereLo, M.pupil, [0, 0, 0.62], 0.5); eye.add(pupil); g.add(eye);
-  const iris = mesh(G.torus, M.glowOrange, [0, 1.0, 6.85], [0.95, 0.95, 0.6]); g.add(iris);
-  // angry brows and a toothy mouth
-  for (const s of [-1, 1]) { const br = mesh(G.box, M.darkMetal, [s * 1.6, 3.7, 4.6], [2.6, 0.45, 0.7]); br.rotation.z = -s * 0.38; g.add(br); }
-  g.add(mesh(G.box, M.mouth, [0, -1.9, 5.0], [4.2, 0.9, 0.8]));
-  for (let i = 0; i < 8; i++) { const t = mesh(G.cone, M.tooth, [-1.75 + i * 0.5, -1.55, 5.35], [0.22, 0.6, 0.22]); t.rotation.x = Math.PI; g.add(t); }
-  // gold crown of spikes
-  const crown = new THREE.Group(); crown.position.y = 4.4; g.add(crown);
-  for (let i = 0; i < 9; i++) {
-    const a = i / 9 * TAU, h = i % 2 ? 2.2 : 3.2;
-    const sp = mesh(G.cone, M.gold, [Math.cos(a) * 2.6, h / 2, Math.sin(a) * 2.6], [0.55, h, 0.55]);
-    sp.rotation.z = -Math.cos(a) * 0.3; sp.rotation.x = Math.sin(a) * 0.3; crown.add(sp);
-    crown.add(mesh(G.sphereLo, M.glowYellow, [Math.cos(a) * 2.6 * 1.12, h + 0.1, Math.sin(a) * 2.6 * 1.12], 0.3));
+  const body = detail(skin(0x2c1f2c, { emissive: 0x0a0208, sheenColor: 0x905070, iridescence: 0.3, clearcoat: 1 }), 0.7, 0.14, 0.45);
+  const chitin = detail(new THREE.MeshPhysicalMaterial({ color: 0x1c1618, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.08, metalness: 0.3, emissive: 0x050002 }), 0.9, 0.09, 0.3);
+  g.add(mesh(G2.lump2, body, [0, -0.6, -2.2], [5.0, 4.0, 5.8]));
+  for (let i = 0; i < 5; i++) { const pl = mesh(G.dome, chitin, [0, 1.2 - i * 0.2, -5.2 + i * 1.5], [5.0 - i * 0.3, 3.6 - i * 0.25, 2.4]); pl.rotation.x = -0.25; g.add(pl); }
+  const pods = [];
+  for (let i = 0; i < 14; i++) { const a = rand(0.3, 2.8) * (i % 2 ? 1 : -1), z = rand(-6, 0.5);
+    const p = mesh(G.sphereLo, M.pod, [Math.sin(a) * 4.9, -1.2 + Math.cos(a) * 1.5, z], rand(0.25, 0.5)); g.add(p); pods.push(p); }
+  const head = new THREE.Group(); head.position.set(0, 1.0, 3.2); g.add(head);
+  head.add(mesh(G2.lump2, chitin, [0, 0.4, 0.6], [3.4, 2.6, 3.0]));
+  for (let i = 0; i < 7; i++) {
+    const x = (i - 3) * 0.85, sp = mesh(G.cone, chitin, [x, 3.2 - Math.abs(i - 3) * 0.3, -1.2], [0.55, 6.5 - Math.abs(i - 3) * 1.1, 0.55]);
+    sp.rotation.set(-1.05, 0, -x * 0.12); head.add(sp);
   }
-  // glowing spinning belt
-  const belt = new THREE.Group(); g.add(belt);
-  const ring = mesh(G.torus, M.darkMetal, [0, 0, 0], [6.1, 6.1, 1.6]); ring.rotation.x = Math.PI / 2; belt.add(ring);
-  for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; belt.add(mesh(G.sphereLo, i % 2 ? M.glowOrange : M.glowYellow, [Math.cos(a) * 6.4, 0, Math.sin(a) * 6.4], 0.45)); }
-  // big wavy tentacles
+  const eyes = [];
+  for (const [x, y, r] of [[-1.0, 1.7, 0.42], [1.0, 1.7, 0.42], [-1.9, 1.3, 0.32], [1.9, 1.3, 0.32], [-0.45, 2.3, 0.26], [0.45, 2.3, 0.26], [-1.45, 2.1, 0.22], [1.45, 2.1, 0.22]]) {
+    const e = mesh(G.sphereLo, M.redEye, [x, y, 3.3 - Math.abs(x) * 0.35], r); head.add(e); eyes.push(e);
+  }
+  head.add(mesh(G.sphere, M.gum, [0, -0.5, 2.2], [2.2, 1.0, 1.3]));
+  head.add(mesh(G.sphereLo, M.throat, [0, -0.5, 3.1], [1.3, 0.6, 0.4]));
+  fangRow(head, 12, 2.0, 0.2, 3.35, 1.3, -1, 0.35);
+  const jaw = new THREE.Group(); jaw.position.set(0, -0.6, 0.4); head.add(jaw);
+  jaw.add(mesh(G2.lump2, chitin, [0, -0.7, 1.6], [2.3, 0.8, 2.1]));
+  fangRow(jaw, 11, 1.8, -0.4, 3.45, 1.1, 1, 0.35);
+  const pincers = [];
+  for (const s of [-1, 1]) {
+    const pv = new THREE.Group(); pv.position.set(s * 2.4, -0.6, 2.4); head.add(pv);
+    const p1 = mesh(G.cone, M.bone, [0, 0, 1.4], [0.45, 3.0, 0.45]); p1.rotation.x = Math.PI / 2; p1.rotation.z = -s * 0.3; pv.add(p1);
+    pincers.push({ pv, s });
+  }
+  const arms = [];
+  for (const s of [-1, 1]) for (let k = 0; k < 2; k++) {
+    const L = limb(g, chitin, [s * 4.4, 1.0 - k * 1.2, 1.5 - k * 2.8], 4.5, 5.0, 0.55, M.bone, 3.5);
+    L.s = s; L.ph = k * 1.7 + (s > 0 ? 0 : 0.8); arms.push(L);
+  }
   const tents = [];
-  for (let i = 0; i < 8; i++) {
-    const a = i / 8 * TAU + 0.2;
-    let parent = new THREE.Group(); parent.position.set(Math.cos(a) * 3.6, -3.8, Math.sin(a) * 3.6); g.add(parent);
-    const chain = []; let w = 0.75;
+  for (let i = 0; i < 6; i++) {
+    const a = i / 6 * TAU + 0.3;
+    let parent = new THREE.Group(); parent.position.set(Math.cos(a) * 3.0, -4.0, Math.sin(a) * 3.0 - 2); g.add(parent);
+    const chain = []; let w = 0.7;
     for (let k = 0; k < 4; k++) {
-      const piv = new THREE.Group(); piv.add(mesh(G.taper, dark, [0, -1.1, 0], [w, 2.3, w])); parent.add(piv); chain.push(piv);
+      const piv = new THREE.Group(); piv.add(mesh(G.taper, body, [0, -1.1, 0], [w, 2.3, w])); parent.add(piv); chain.push(piv);
       const next = new THREE.Group(); next.position.y = -2.2; piv.add(next); parent = next; w *= 0.75;
     }
-    parent.add(mesh(G.sphereLo, M.glowYellow, [0, -0.1, 0], 0.3));
+    const tip = mesh(G.cone, M.bone, [0, -0.5, 0], [0.25, 1.2, 0.25]); tip.rotation.x = Math.PI; parent.add(tip);
     tents.push({ chain, a });
   }
-  g.userData = { mats: [body, dark], anim: (t) => {
-    belt.rotation.y = t * 0.8; crown.rotation.y = -t * 0.3;
-    const sq = 1 + Math.sin(t * 2.5) * 0.03; b.scale.set(6.2 * sq, 5.2 / sq, 5.8 * sq);
-    pupil.position.x = Math.sin(t * 1.3) * 0.15;
+  g.userData = { mats: [body, chitin], anim: (t) => {
+    jaw.rotation.x = 0.1 + Math.pow(Math.max(0, Math.sin(t * 1.3)), 3) * 0.6;
+    pincers.forEach(p => p.pv.rotation.y = p.s * (0.1 + Math.max(0, Math.sin(t * 2.6)) * 0.35));
+    arms.forEach(L => { const w = Math.sin(t * 1.6 + L.ph);
+      L.hip.rotation.z = L.s * (2.4 + w * 0.12); L.hip.rotation.x = -0.5 + w * 0.15; L.knee.rotation.x = 1.3 + Math.max(0, w) * 0.8; });
+    pods.forEach((p, i) => p.scale.setScalar(0.35 + 0.1 * Math.sin(t * 3 + i)));
+    eyes.forEach((e, i) => e.visible = Math.sin(t * 0.9 + i * 2.3) > -0.98);
     tents.forEach((tn, i) => tn.chain.forEach((p, k) => {
       p.rotation.x = Math.sin(t * 2.2 + i + k * 0.8) * 0.3 * Math.sin(tn.a) + (k === 0 ? 0.35 * Math.sin(tn.a) : 0);
       p.rotation.z = Math.cos(t * 2.2 + i + k * 0.8) * 0.3 * Math.cos(tn.a) - (k === 0 ? 0.35 * Math.cos(tn.a) : 0);
@@ -545,7 +640,7 @@ const SFX = {
   boom()  { noise(0.7, 0.4, 2600); tone(160, 35, 0.5, 'sine', 0.3); },
   big()   { noise(1.4, 0.55, 3400); tone(120, 22, 1.1, 'sine', 0.4); tone(70, 18, 1.2, 'triangle', 0.25); },
   zap()   { tone(240, 640, 0.14, 'triangle', 0.025); },
-  dive()  { tone(1500, 260, 0.6, 'sine', 0.035); },
+  dive()  { tone(2200, 700, 0.55, 'sawtooth', 0.03); tone(1650, 520, 0.6, 'square', 0.018); noise(0.4, 0.12, 4000); },  // alien screech
   hurt()  { noise(0.9, 0.55, 1600); tone(700, 55, 0.8, 'sawtooth', 0.15); },
   wave()  { [523, 659, 784, 1047].forEach((f, i) => tone(f, f, 0.16, 'square', 0.05, i * 0.1)); },
   power() { [660, 880, 1320, 1760].forEach((f, i) => tone(f, f * 1.02, 0.12, 'triangle', 0.07, i * 0.07)); },
@@ -1678,7 +1773,7 @@ function frame(now) {
 
 resize(); setMuteIcon(); hud(); titleScreen();
 // tiny hook used by automated tests
-window.__ss = { player, get boss() { return boss; }, get bossPhase() { return bossPhase; }, get enemies() { return enemies; }, get state() { return state; }, get score() { return score; }, get lives() { return lives; },
+window.__ss = { player, scene, camera, MAKERS, get boss() { return boss; }, get bossPhase() { return bossPhase; }, get enemies() { return enemies; }, get state() { return state; }, get score() { return score; }, get lives() { return lives; },
   set lives(v) { lives = v; }, set inv(v) { player.inv = v; }, get rockets() { return rockets; }, get flying() { return rocketsLive.length; },
   get lock() { return lock; }, get area() { return area; }, setArea(a) { area = a - 1; enemies.forEach(e => scene.remove(e.g)); enemies = []; nextArea(); } };
 $('loading').style.display = 'none';
