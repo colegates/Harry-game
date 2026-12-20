@@ -4,7 +4,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 // ============================================================
@@ -31,31 +31,95 @@ try {
 renderer.setPixelRatio(Math.min(devicePixelRatio || 1, touchy ? 1.35 : 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.0;
+renderer.toneMappingExposure = 1.05;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 $('stage').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x020108);
-scene.fog = new THREE.Fog(0x0b0618, 140, 460);
-const pmrem = new THREE.PMREMGenerator(renderer);
-scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.4;
+// dusty haze: far-away things fade into the air, like on a real planet
+const HAZE = new THREE.Color(0x3b3238);
+scene.fog = new THREE.FogExp2(HAZE, 0.0019);
+// where the sun is (low in the sky, so the shadows are long)
+const SUN_DIR = new THREE.Vector3(700, 420, -1000).normalize();
 
 const FOV = 60;
 const camera = new THREE.PerspectiveCamera(FOV, innerWidth / innerHeight, 0.1, 3000);
 camera.position.set(0, 3, 15);
 
-const composer = new EffectComposer(renderer);
+// smooth edges (multisampling) on computers; phones skip it to stay fast
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth * renderer.getPixelRatio(), innerHeight * renderer.getPixelRatio(), { type: THREE.HalfFloatType, samples: touchy ? 0 : 4 }));
 composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.55, 0.4, 1.0);
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.42, 0.45, 1.0);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
+// "real camera" look: darker corners, a tiny bit of lens colour fringing and film grain
+const filmPass = new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float uTime; varying vec2 vUv;
+    void main(){
+      vec2 c = vUv - 0.5; float r2 = dot(c, c); vec2 off = c * r2 * 0.012;
+      vec3 col = vec3(texture2D(tDiffuse, vUv + off).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - off).b);
+      col *= mix(1.0, 0.6, smoothstep(0.08, 0.5, r2));
+      float g = fract(sin(dot(vUv * 1000.0 + fract(uTime) * 61.7, vec2(12.9898, 78.233))) * 43758.5453);
+      col += (g - 0.5) * 0.03;
+      gl_FragColor = vec4(col, 1.0);
+    }`,
+});
+composer.addPass(filmPass);
 
 // ---- lights ----
-scene.add(new THREE.HemisphereLight(0x8fa0ff, 0x2a0a3a, 0.45));
-const key = new THREE.DirectionalLight(0xf2f5ff, 1.9); key.position.set(-30, 40, 40); scene.add(key);
-const rimLight = new THREE.DirectionalLight(0xffc48a, 1.6); rimLight.position.set(300, 200, -600); scene.add(rimLight);
+const hemi = new THREE.HemisphereLight(0x9aa6d0, 0x6a5646, 1.15); scene.add(hemi);
+// the sun: one strong warm light that casts real shadows. The shadow box follows you around.
+const sun = new THREE.DirectionalLight(0xffeedd, 3.4);
+sun.castShadow = true;
+sun.shadow.mapSize.set(touchy ? 1024 : 2048, touchy ? 1024 : 2048);
+{ const c = sun.shadow.camera, S = touchy ? 80 : 110; c.left = -S; c.right = S; c.top = S; c.bottom = -S; c.near = 50; c.far = 900; }
+sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.12;
+scene.add(sun); scene.add(sun.target);
+function moveSun(p) { sun.position.copy(p).addScaledVector(SUN_DIR, 420); sun.target.position.copy(p); }
+moveSun(V());
+// soft blue light bouncing back from the other side of the sky
+const fill = new THREE.DirectionalLight(0x8f9fd0, 0.7); fill.position.copy(SUN_DIR).multiplyScalar(-100).setY(60); scene.add(fill);
+
+// ---- detail shader: adds tiny bumps, cracks and colour patches to rock, ground and alien skin,
+//      worked out for every pixel so it stays sharp however close you get ----
+const OCT = touchy ? 3 : 5;
+const DETAIL_GLSL = `
+varying vec3 vRockP; uniform float uFreq, uBump, uVar;
+float rh3(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float rvn(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(rh3(i), rh3(i + vec3(1,0,0)), f.x), mix(rh3(i + vec3(0,1,0)), rh3(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(rh3(i + vec3(0,0,1)), rh3(i + vec3(1,0,1)), f.x), mix(rh3(i + vec3(0,1,1)), rh3(i + vec3(1,1,1)), f.x), f.y), f.z); }
+float rfbm(vec3 p, float fp){ float a = 0.5, s = 0.0, f = 1.0;
+  for (int i = 0; i < ${OCT}; i++){ s += a * clamp(1.5 - fp * f * 3.0, 0.0, 1.0) * rvn(p); p = p * 2.03 + vec3(1.7, 9.2, 3.1); f *= 2.03; a *= 0.5; }
+  return s; }
+vec3 rPerturb(vec3 sp, vec3 n, vec2 dH, float fd){
+  vec3 sx = normalize(dFdx(sp)), sy = normalize(dFdy(sp));
+  vec3 r1 = cross(sy, n), r2 = cross(n, sx); float det = dot(sx, r1) * fd;
+  return normalize(abs(det) * n - sign(det) * (dH.x * r1 + dH.y * r2)); }
+`;
+function detailShader(shader) {
+  const d = this.userData.detail;
+  shader.uniforms.uFreq = { value: d[0] }; shader.uniforms.uBump = { value: d[1] }; shader.uniforms.uVar = { value: d[2] };
+  shader.vertexShader = 'varying vec3 vRockP;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvRockP = position;');
+  shader.fragmentShader = DETAIL_GLSL + shader.fragmentShader
+    .replace('#include <color_fragment>', `#include <color_fragment>
+      vec3 rdx = dFdx(-vViewPosition), rdy = dFdy(-vViewPosition);
+      float rlx = max(length(rdx), 1e-5), rly = max(length(rdy), 1e-5), rfp = max(rlx, rly) * uFreq;
+      vec3 rp = vRockP * uFreq;
+      float rh = rfbm(rp, rfp);
+      float rc = rfbm(rp * 0.21 + vec3(5.3, 1.1, 7.7), rfp * 0.21);
+      diffuseColor.rgb *= mix(1.0 - uVar, 1.0 + uVar, rc) * (0.82 + 0.36 * rh);`)
+    .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      normal = rPerturb(-vViewPosition, normal, vec2(dFdx(rh) / rlx, dFdy(rh) / rly) * uBump, faceDirection);`);
+}
+// freq = how small the bumps are, bump = how deep, vary = how patchy the colour is
+function detail(mat, freq, bump, vary) { mat.userData.detail = [freq, bump, vary]; mat.onBeforeCompile = detailShader; return mat; }
+const shadowy = g => { g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); return g; };
 const flashLights = [];
 for (let i = 0; i < 3; i++) { const l = new THREE.PointLight(0xff9a40, 0, 45, 1.6); scene.add(l); flashLights.push(l); }
 
@@ -171,8 +235,8 @@ const KIND = {
 
 function makeBlob() {
   const g = new THREE.Group();
-  const body = new THREE.MeshPhysicalMaterial({ color: 0x1fd83a, roughness: 0.4, clearcoat: 0.45, clearcoatRoughness: 0.25, emissive: 0x052a0a, envMapIntensity: 0.5 });
-  const dark = new THREE.MeshPhysicalMaterial({ color: 0x1c9a33, roughness: 0.35, clearcoat: 0.7 });
+  const body = detail(new THREE.MeshPhysicalMaterial({ color: 0x2fc44a, roughness: 0.45, clearcoat: 0.8, clearcoatRoughness: 0.15, emissive: 0x031a06, sheen: 0.6, sheenColor: 0x9dff9d }), 2.2, 0.035, 0.3);
+  const dark = detail(new THREE.MeshPhysicalMaterial({ color: 0x1c8a33, roughness: 0.4, clearcoat: 0.8 }), 3, 0.03, 0.25);
   const b = mesh(G.sphere, body, [0, 0, 0], [1.8, 1.7, 1.7]); g.add(b);
   const feet = [];
   for (let i = -1; i <= 1; i++) { const f = mesh(G.sphereLo, dark, [i * 0.9, -1.5, 0.3], 0.5); g.add(f); feet.push(f); }
@@ -193,8 +257,8 @@ function makeBlob() {
 
 function makeSquid() {
   const g = new THREE.Group();
-  const head = new THREE.MeshPhysicalMaterial({ color: 0x9a3cf0, roughness: 0.35, clearcoat: 0.5, clearcoatRoughness: 0.2, emissive: 0x1a0430, iridescence: 0.5, envMapIntensity: 0.5 });
-  const dark = new THREE.MeshPhysicalMaterial({ color: 0x6a1fb0, roughness: 0.35, clearcoat: 0.6 });
+  const head = detail(new THREE.MeshPhysicalMaterial({ color: 0x8e3ad8, roughness: 0.4, clearcoat: 0.9, clearcoatRoughness: 0.12, emissive: 0x12031f, iridescence: 0.4, sheen: 0.5, sheenColor: 0xe0a0ff }), 1.8, 0.04, 0.35);
+  const dark = detail(new THREE.MeshPhysicalMaterial({ color: 0x5e1ca0, roughness: 0.4, clearcoat: 0.8 }), 3, 0.03, 0.3);
   g.add(mesh(G.dome, head, [0, -0.2, 0], [1.9, 2.1, 1.9]));
   g.add(mesh(G.sphere, dark, [0, -0.85, 0], [1.82, 0.38, 1.82]));
   addEyes(g, [0], 0.45, 1.25, 0.78);
@@ -226,7 +290,7 @@ const bruteBodyGeo = new RoundedBoxGeometry(4.2, 3.2, 3, 5, 0.75);
 const brutePlateGeo = new RoundedBoxGeometry(3.4, 0.9, 0.5, 3, 0.2);
 function makeBrute() {
   const g = new THREE.Group();
-  const body = new THREE.MeshPhysicalMaterial({ color: 0xd8262a, metalness: 0.5, roughness: 0.32, clearcoat: 0.8, emissive: 0x2a0000 });
+  const body = detail(new THREE.MeshPhysicalMaterial({ color: 0xc8262a, metalness: 0.55, roughness: 0.38, clearcoat: 0.6, emissive: 0x1a0000 }), 1.4, 0.025, 0.25);
   g.add(new THREE.Mesh(bruteBodyGeo, body));
   g.add(mesh(brutePlateGeo, M.darkMetal, [0, -0.85, 1.35]));
   for (const s of [-1, 1]) {
@@ -250,8 +314,8 @@ function makeBrute() {
 // THE BOSS: a giant one-eyed alien queen with a spiky gold crown and huge tentacles
 function makeBoss() {
   const g = new THREE.Group();
-  const body = new THREE.MeshPhysicalMaterial({ color: 0x8a1670, roughness: 0.3, clearcoat: 0.8, clearcoatRoughness: 0.2, emissive: 0x2a0020, iridescence: 0.6, envMapIntensity: 0.6 });
-  const dark = new THREE.MeshPhysicalMaterial({ color: 0x4a0b44, roughness: 0.4, clearcoat: 0.5, emissive: 0x100008 });
+  const body = detail(new THREE.MeshPhysicalMaterial({ color: 0x8a1670, roughness: 0.35, clearcoat: 0.9, clearcoatRoughness: 0.15, emissive: 0x1a0014, iridescence: 0.5, sheen: 0.5, sheenColor: 0xff9ae0 }), 0.7, 0.08, 0.35);
+  const dark = detail(new THREE.MeshPhysicalMaterial({ color: 0x4a0b44, roughness: 0.45, clearcoat: 0.6, emissive: 0x0a0006 }), 1.2, 0.06, 0.3);
   const b = mesh(G.sphere, body, [0, 0, 0], [6.2, 5.2, 5.8]); g.add(b);
   g.add(mesh(G.sphere, dark, [0, -3.6, 0], [5.4, 1.4, 5.2]));
   // one giant eye
@@ -299,6 +363,7 @@ function makeBoss() {
   return g;
 }
 const MAKERS = { blob: makeBlob, squid: makeSquid, brute: makeBrute, boss: makeBoss };
+for (const k in MAKERS) { const f = MAKERS[k]; MAKERS[k] = () => shadowy(f()); }
 
 // ============================================================
 //  YOUR FLYING SAUCER
@@ -494,6 +559,35 @@ const SFX = {
 //  (it follows the camera, so it always looks really far away)
 // ============================================================
 const sky = new THREE.Group(); scene.add(sky);
+// the sky itself: hazy glow along the horizon, a bright patch around the sun, dark space above
+const skyMat = new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, fog: false,
+  uniforms: { uHaze: { value: HAZE }, uTop: { value: new THREE.Color(0x020108) }, uSun: { value: SUN_DIR }, uGlow: { value: new THREE.Color(1.6, 0.95, 0.55) },
+              uGround: { value: new THREE.Color(0x6a5a4c) } },
+  vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform vec3 uHaze, uTop, uSun, uGlow, uGround; varying vec3 vDir;
+    void main(){
+      vec3 d = normalize(vDir); float y = d.y, s = max(dot(d, uSun), 0.0);
+      vec3 col = mix(uHaze * 1.25, uTop, smoothstep(-0.02, 0.42, y));
+      col += uGlow * (pow(s, 6.0) * 0.55 + pow(s, 60.0) * 1.5) * (1.0 - smoothstep(0.3, 0.9, y));
+      col = mix(col, uGround, smoothstep(0.0, -0.08, y));
+      gl_FragColor = vec4(col, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+});
+const skyDome = new THREE.Mesh(new THREE.SphereGeometry(2400, 48, 24), skyMat); skyDome.renderOrder = -10; sky.add(skyDome);
+// reflections: shiny things (like your saucer) reflect this sky, the ground and the sun
+{
+  const envScene = new THREE.Scene();
+  envScene.add(new THREE.Mesh(new THREE.SphereGeometry(100, 48, 24), skyMat));
+  const sunBall = new THREE.Mesh(new THREE.SphereGeometry(4, 16, 12), new THREE.MeshBasicMaterial({ color: new THREE.Color(60, 50, 38) }));
+  sunBall.position.copy(SUN_DIR).multiplyScalar(90); envScene.add(sunBall);
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(envScene, 0.02).texture;
+  scene.environmentIntensity = 0.9;
+  pmrem.dispose();
+}
 const planet = new THREE.Mesh(new THREE.SphereGeometry(110, 96, 64),
   new THREE.MeshStandardMaterial({ map: planetTex, roughness: 1, metalness: 0, fog: false }));
 planet.position.set(-330, 170, -760); planet.rotation.z = 0.35; sky.add(planet);
@@ -509,10 +603,12 @@ planet.position.set(-330, 170, -760); planet.rotation.z = 0.35; sky.add(planet);
 const moon = new THREE.Mesh(new THREE.SphereGeometry(16, 48, 32), new THREE.MeshStandardMaterial({ map: moonTex, roughness: 1, fog: false }));
 moon.position.set(260, 190, -420); sky.add(moon);
 const sunSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: new THREE.Color(2.6, 2, 1.4), blending: THREE.AdditiveBlending, transparent: true, fog: false, depthWrite: false }));
-sunSprite.scale.setScalar(160); sunSprite.position.set(700, 420, -1000); sky.add(sunSprite);
+sunSprite.scale.setScalar(160); sunSprite.position.copy(SUN_DIR).multiplyScalar(1290); sky.add(sunSprite);
+const sunCore = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: new THREE.Color(12, 10, 8), blending: THREE.AdditiveBlending, transparent: true, fog: false, depthWrite: false }));
+sunCore.scale.setScalar(34); sunCore.position.copy(SUN_DIR).multiplyScalar(1280); sky.add(sunCore);
 for (const [x, y, z, s, c, o] of [[-300, 300, -1100, 900, [0.5, 0.15, 0.9], 0.16], [350, 200, -1100, 800, [0.1, 0.35, 0.9], 0.14],
                                   [900, 300, 300, 800, [0.9, 0.2, 0.6], 0.12], [-1000, 250, 200, 800, [0.2, 0.6, 0.9], 0.12], [0, 350, 1100, 900, [0.6, 0.2, 0.8], 0.14]]) {
-  const n = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: new THREE.Color(...c), blending: THREE.AdditiveBlending, transparent: true, opacity: o, fog: false, depthWrite: false }));
+  const n = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: new THREE.Color(...c), blending: THREE.AdditiveBlending, transparent: true, opacity: o * 0.45, fog: false, depthWrite: false }));
   n.scale.setScalar(s); n.position.set(x, y, z); sky.add(n);
 }
 {
@@ -535,53 +631,89 @@ for (const [x, y, z, s, c, o] of [[-300, 300, -1100, 900, [0.5, 0.15, 0.9], 0.16
 // ============================================================
 const GROUND_Y = -40, ARENA_R = 165;
 const ARENA_C = new THREE.Vector3(0, GROUND_Y, 0);
-const groundTex = canvasTex(512, 512, (g, w, h) => {
-  g.fillStyle = '#5e4d72'; g.fillRect(0, 0, w, h);
-  for (let i = 0; i < 2600; i++) {
-    const v = rand(55, 125) | 0;
-    g.fillStyle = `rgba(${v},${v * 0.85 | 0},${v * 1.1 | 0},${rand(0.05, 0.2)})`;
-    g.beginPath(); g.arc(rand(0, w), rand(0, h), rand(2, 22), 0, TAU); g.fill();
+// ---- noise helpers for building the landscape ----
+const hash2 = (i, j) => { const q = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return q - Math.floor(q); };
+function vnoise2(x, z) {
+  const i = Math.floor(x), j = Math.floor(z), fx = x - i, fz = z - j, u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz);
+  const a = hash2(i, j), b = hash2(i + 1, j), c = hash2(i, j + 1), d = hash2(i + 1, j + 1);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+function fbm2(x, z, o) { let t = 0, a = 0.5; for (let k = 0; k < o; k++) { t += a * vnoise2(x, z); x = x * 2.02 + 3.1; z = z * 2.02 + 7.7; a *= 0.5; } return t; }
+function ridged(x, z) {
+  let t = 0, a = 0.5, w = 1;
+  for (let k = 0; k < 6; k++) { let n = 1 - Math.abs(vnoise2(x, z) * 2 - 1); n *= n * w; w = clamp(n * 2, 0, 1); t += n * a; x = x * 2.03 + 1.3; z = z * 2.03 + 4.1; a *= 0.5; }
+  return t;
+}
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+// craters: [x, z, radius, depth]
+const CRATERS = [[-20, 40, 16, 4], [70, 10, 11, 3], [-95, -20, 20, 5], [30, -70, 9, 2.5], [-40, -120, 14, 3.5], [120, 110, 18, 4], [-140, 100, 12, 3],
+                 [150, -20, 10, 2.5], [5, 140, 13, 3], [240, -200, 40, 9], [-260, 180, 35, 8], [-230, -240, 30, 7], [260, 230, 28, 6]];
+// height of the ground above GROUND_Y. Inside the play area it stays low (never above about +1.6) so nothing gets stuck in it;
+// further out it rises into big rocky mountains.
+function terrainH(x, z) {
+  const r = Math.hypot(x, z);
+  let h = (fbm2(x * 0.012, z * 0.012, 4) - 0.5) * 2.2 + (fbm2(x * 0.08 + 9, z * 0.08, 3) - 0.5) * 0.5;
+  for (const [cx, cz, cr, cd] of CRATERS) {
+    const d = Math.hypot(x - cx, z - cz) / cr;
+    if (d < 1.8) h += d < 1 ? -cd * (1 - d * d) + 0.9 * d ** 6 : 0.9 * Math.exp(-(d - 1) * 4);
   }
-  for (let i = 0; i < 35; i++) {
-    const x = rand(30, w - 30), y = rand(30, h - 30), r = rand(6, 26);
-    g.fillStyle = 'rgba(25,18,35,0.45)'; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
-    g.strokeStyle = 'rgba(190,170,210,0.3)'; g.lineWidth = 3; g.beginPath(); g.arc(x - 1, y - 1, r, Math.PI * 0.9, Math.PI * 1.9); g.stroke();
+  const m = smooth(330, 620, r);
+  if (m > 0) h += m * (ridged(x * 0.0045 + 7, z * 0.0045) * 300 + fbm2(x * 0.02, z * 0.02, 3) * 30);
+  return Math.min(h, r < 200 ? 1.6 : 1e9);
+}
+const groundMat = detail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0 }), 0.32, 0.55, 0.35);
+const ground = (() => {
+  const SIZE = 1900, SEG = touchy ? 220 : 330;
+  const geo = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG); geo.rotateX(-Math.PI / 2);
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setY(i, terrainH(p.getX(i), p.getZ(i)));
+  geo.computeVertexNormals();
+  const n = geo.attributes.normal, col = new Float32Array(p.count * 3);
+  const dust = new THREE.Color(0x8c8076), rock = new THREE.Color(0x4e4844), dark = new THREE.Color(0x5d554f), c = new THREE.Color();
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), z = p.getZ(i), steep = smooth(0.92, 0.7, n.getY(i));
+    c.copy(dust).lerp(dark, clamp(-p.getY(i) * 0.25, 0, 0.7)).lerp(rock, steep);
+    c.multiplyScalar(0.85 + 0.3 * fbm2(x * 0.03 + 50, z * 0.03, 3));
+    col.set([c.r, c.g, c.b], i * 3);
   }
-});
-groundTex.wrapS = groundTex.wrapT = THREE.RepeatWrapping; groundTex.repeat.set(26, 26);
-const groundMat = new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.95, metalness: 0.05 });
-const ground = new THREE.Mesh(new THREE.CircleGeometry(750, 72), groundMat);
-ground.rotation.x = -Math.PI / 2; ground.position.y = GROUND_Y; scene.add(ground);
-const GROUND_TINTS = [0xffffff, 0xffb3a3, 0x9ff5dc, 0xb3c6ff, 0xffe39f, 0xe0a8ff];
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const m = new THREE.Mesh(geo, groundMat); m.position.y = GROUND_Y; m.receiveShadow = true; scene.add(m);
+  return m;
+})();
+const GROUND_TINTS = [0xffffff, 0xffd6c4, 0xd4e2ff, 0xfff0c8, 0xe8ddd6, 0xdcd2ee];
 {
-  const rockGeo = new THREE.DodecahedronGeometry(1, 0);
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0x6d5c7c, roughness: 0.9, flatShading: true });
-  for (let i = 0; i < 70; i++) {
-    const a = rand(0, TAU), r = rand(12, 650), s = rand(1.5, 6) * (r > 200 ? 2.2 : 1);
-    const m = new THREE.Mesh(rockGeo, rockMat);
-    m.position.set(Math.cos(a) * r, GROUND_Y + s * 0.25, Math.sin(a) * r);
-    m.scale.set(s * rand(0.8, 1.4), s * rand(0.5, 0.9), s * rand(0.8, 1.4));
-    m.rotation.set(rand(0, TAU), rand(0, TAU), rand(0, TAU)); scene.add(m);
+  // loose rocks and pebbles lying around (a few rock shapes, copied lots of times)
+  const rockMat = detail(new THREE.MeshStandardMaterial({ color: 0x6a625c, roughness: 0.93 }), 0.9, 0.18, 0.3);
+  const shapes = [];
+  for (let k = 0; k < 4; k++) {
+    const geo = new THREE.IcosahedronGeometry(1, 3), p = geo.attributes.position, v = V(), o = rand(0, 99);
+    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); v.multiplyScalar(1 + 0.22 * (fbm2(v.x * 1.6 + o, v.z * 1.6 + v.y * 1.3, 3) - 0.5) * 2); v.y *= 0.62; p.setXYZ(i, v.x, v.y, v.z); }
+    geo.computeVertexNormals(); shapes.push(geo);
   }
-  const crystalMats = [bright(0.4, 3, 4), bright(3.5, 0.6, 3), bright(0.6, 3.5, 1.2)];
+  const N = touchy ? 140 : 260, dummy = new THREE.Object3D();
+  for (const geo of shapes) {
+    const im = new THREE.InstancedMesh(geo, rockMat, N / 4);
+    for (let i = 0; i < N / 4; i++) {
+      const a = rand(0, TAU), r = rand(8, 420), sz = Math.pow(Math.random(), 2.5) * 5 + 0.3;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      dummy.position.set(x, GROUND_Y + terrainH(x, z) + sz * 0.15, z);
+      dummy.scale.set(sz * rand(0.8, 1.3), sz * rand(0.7, 1.1), sz * rand(0.8, 1.3));
+      dummy.rotation.set(rand(-0.3, 0.3), rand(0, TAU), rand(-0.3, 0.3)); dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix);
+    }
+    im.castShadow = true; im.receiveShadow = true; scene.add(im);
+  }
+  // glowing alien crystals poking out of the ground
+  const crystalMats = [[0.2, 1.6, 2.2], [1.9, 0.35, 1.6], [0.35, 1.9, 0.7]].map(c => new THREE.MeshPhysicalMaterial({ color: 0x223040, emissive: new THREE.Color(...c), emissiveIntensity: 1.4, roughness: 0.08, clearcoat: 1, flatShading: true }));
   const crystalGeo = new THREE.ConeGeometry(1, 1, 6);
-  for (let i = 0; i < 32; i++) {
+  for (let i = 0; i < 26; i++) {
     const a = rand(0, TAU), r = rand(20, 320), mat = pick(crystalMats);
     for (let k = 0; k < 3; k++) {
       const h = rand(3, 8), m = new THREE.Mesh(crystalGeo, mat);
+      const x = Math.cos(a) * r + rand(-2.5, 2.5), z = Math.sin(a) * r + rand(-2.5, 2.5);
       m.scale.set(rand(0.6, 1.1), h, rand(0.6, 1.1));
-      m.position.set(Math.cos(a) * r + rand(-2.5, 2.5), GROUND_Y + h * 0.45, Math.sin(a) * r + rand(-2.5, 2.5));
-      m.rotation.set(rand(-0.35, 0.35), rand(0, TAU), rand(-0.35, 0.35)); scene.add(m);
+      m.position.set(x, GROUND_Y + terrainH(x, z) + h * 0.4, z);
+      m.rotation.set(rand(-0.35, 0.35), rand(0, TAU), rand(-0.35, 0.35)); m.castShadow = true; scene.add(m);
     }
-  }
-  const mountGeo = new THREE.ConeGeometry(1, 1, 7);
-  const mountMat = new THREE.MeshStandardMaterial({ color: 0x3a2e4a, roughness: 1, flatShading: true });
-  for (let i = 0; i < 34; i++) {
-    const a = i / 34 * TAU + rand(-0.06, 0.06), r = rand(520, 640), h = rand(80, 220);
-    const m = new THREE.Mesh(mountGeo, mountMat);
-    m.scale.set(rand(60, 120), h, rand(60, 120));
-    m.position.set(Math.cos(a) * r, GROUND_Y + h / 2 - 2, Math.sin(a) * r);
-    m.rotation.y = rand(0, TAU); scene.add(m);
   }
 }
 const domeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.15, 0.7, 0.95), wireframe: true, transparent: true, opacity: 0.03, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
@@ -595,7 +727,7 @@ edgeRing.rotation.x = Math.PI / 2; edgeRing.position.y = GROUND_Y + 0.3; edgeRin
 // ============================================================
 const rnoise = (x, y, z) => Math.sin(x * 1.7 + y * 0.3) * Math.sin(y * 1.9 + z * 0.7) * Math.sin(z * 1.3 + x * 0.5)
   + 0.5 * Math.sin(x * 3.1 + z * 2.3 + y * 1.1) * Math.sin(y * 2.7 - x * 1.3);
-const bigRockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0.05 });
+const bigRockMat = detail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0 }), 0.22, 1.1, 0.3);
 function colorRock(geo, base, sc) {
   const p = geo.attributes.position, col = new Float32Array(p.count * 3), c = new THREE.Color(base);
   for (let i = 0; i < p.count; i++) {
@@ -606,15 +738,16 @@ function colorRock(geo, base, sc) {
 }
 const boulders = [];   // giant round rocks: { c: centre, r: radius }
 function addBoulder(x, y, z, r, floating) {
-  const geo = new THREE.IcosahedronGeometry(1, 4), p = geo.attributes.position, v = V();
+  const geo = new THREE.IcosahedronGeometry(1, touchy ? 5 : 6), p = geo.attributes.position, v = V();
   const ox = rand(0, 50), oz = rand(0, 50);
   for (let i = 0; i < p.count; i++) {
     v.fromBufferAttribute(p, i);
-    v.multiplyScalar(r * (1 + 0.12 * rnoise(v.x * 2.2 + ox, v.y * 2.2, v.z * 2.2 + oz) + 0.04 * rnoise(v.x * 7, v.y * 7 + ox, v.z * 7)));
+    v.multiplyScalar(r * (1 + 0.12 * rnoise(v.x * 2.2 + ox, v.y * 2.2, v.z * 2.2 + oz) + 0.04 * rnoise(v.x * 7, v.y * 7 + ox, v.z * 7)
+                          + 0.05 * (ridged(v.x * 3 + v.y * 1.7 + ox, v.z * 3 - v.y * 1.3 + oz) - 0.35)));
     p.setXYZ(i, v.x, v.y, v.z);
   }
-  geo.computeVertexNormals(); colorRock(geo, floating ? 0x857a90 : 0x6f6282, 0.12);
-  const m = new THREE.Mesh(geo, bigRockMat);
+  geo.computeVertexNormals(); colorRock(geo, floating ? 0x968d85 : 0x8a8178, 0.12);
+  const m = new THREE.Mesh(geo, bigRockMat); m.castShadow = m.receiveShadow = true;
   m.position.set(x, floating ? y : GROUND_Y + r * 0.55, z);
   m.rotation.set(rand(0, TAU), rand(0, TAU), rand(0, TAU)); scene.add(m);
   boulders.push({ c: m.position, r: r * 1.02, m, spin: floating ? V().set(rand(-0.06, 0.06), rand(-0.1, 0.1), rand(-0.06, 0.06)) : null });
@@ -641,9 +774,11 @@ function addTunnel(x, z, yaw, L) {
     const x0 = p.getX(i), y0 = p.getY(i), z0 = p.getZ(i);
     p.setXYZ(i, x0 + rnoise(x0 * 0.22, y0 * 0.22 + 3, z0 * 0.22) * 1.1, y0 + rnoise(z0 * 0.22 + 1, x0 * 0.22, y0 * 0.22) * 1.1, z0 + rnoise(y0 * 0.2, z0 * 0.2 + 2, x0 * 0.2) * 0.8);
   }
-  geo.computeVertexNormals(); colorRock(geo, 0x685b7a, 0.1);
-  const m = new THREE.Mesh(geo, bigRockMat);
+  geo.computeVertexNormals(); colorRock(geo, 0x847b73, 0.1);
+  const m = new THREE.Mesh(geo, bigRockMat); m.castShadow = m.receiveShadow = true;
   m.position.set(x, T_Y, z); m.rotation.y = yaw; scene.add(m);
+  // a coloured glow from the crystals lights up the inside of the tunnel
+  const tl = new THREE.PointLight(pick([0x66ccff, 0xff66dd, 0x77ff99]), 160, 45, 2); m.add(tl);
   // glowing crystals light up the inside of the tunnel
   const cg = new THREE.ConeGeometry(0.7, 3.2, 6);
   for (let k = 0; k < 7; k++) {
@@ -713,7 +848,7 @@ let bossPhase = false, boss = null;   // a boss arrives when every normal alien 
 const KILLS_PER_ROCKET = 10, MAX_ROCKETS = 3;
 let rockets = 0, rocketCharge = 0, rocketsLive = [], everUnlocked = false;
 
-const saucer = makeSaucer(); saucer.rotation.order = 'YXZ'; scene.add(saucer);
+const saucer = shadowy(makeSaucer()); saucer.rotation.order = 'YXZ'; scene.add(saucer);
 const player = { pos: V(), vel: V(), yaw: 0, bank: 0, inv: 0, cool: 0, dead: 0 };
 const fwdV = V(), rightV = V();
 function updateBasis() {
@@ -1529,11 +1664,14 @@ function resize() {
 addEventListener('resize', resize);
 
 let last = performance.now(), hudT = 0;
+const tmpSun = V();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   if (!paused) update(dt);
   updateCamera(dt);
   if (state === 'play') { drawRadar(); hudT -= dt; if (hudT <= 0) { hudT = 0.25; hud(); } }
+  moveSun(tmpSun.copy(camera.position).lerp(player.pos, 0.7));
+  filmPass.uniforms.uTime.value = now / 1000;
   composer.render();
   requestAnimationFrame(frame);
 }
