@@ -55,9 +55,6 @@
   #hurt{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,rgba(255,0,0,0) 40%,rgba(255,30,30,.55));opacity:0;transition:opacity .4s}
   #loading{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:24px;color:#9ff3ff;z-index:10;background:#020108}
 </style>
-<script type="importmap">
-{ "imports": { "three": "./lib/three/three.module.js", "three/addons/": "./lib/three/addons/" } }
-</script>
 </head>
 <body>
 <div id="stage"></div>
@@ -93,13 +90,29 @@
 
 <div id="loading">Loading Saucer Strike 3D…</div>
 
-<script type="module" src="game.js"></script>
 <script>
-  // If the 3D game can't start (very old browser), offer the 2D version.
-  setTimeout(function () {
-    var l = document.getElementById('loading');
-    if (l && l.style.display !== 'none') l.innerHTML = '<div style="text-align:center;padding:20px">Still loading… if nothing happens, your browser may not support 3D.<br><br><a style="color:#ffef5a" href="classic.html">Play the classic 2D version instead</a></div>';
-  }, 12000);
+  // 1) Can this device do 3D (WebGL 2)? If not, go straight to the 2D game.
+  (function () {
+    var ok = false;
+    try { var c = document.createElement('canvas'); ok = !!(window.WebGL2RenderingContext && c.getContext('webgl2')); } catch (e) {}
+    if (!ok) { location.replace('classic.html?no3d=1'); return; }
+    // 2) If anything goes wrong while starting, show it on screen (instead of a stuck "Loading").
+    function showError(msg) {
+      var l = document.getElementById('loading');
+      if (!l || l.style.display === 'none') return;
+      l.innerHTML = '<div style="text-align:center;padding:20px;max-width:600px">Oops, the 3D game hit a problem 😢<br><br>' +
+        '<span style="font-size:14px;color:#f9a;font-weight:600">' + String(msg).replace(/</g, '&lt;') + '</span><br><br>' +
+        '<a style="color:#ffef5a" href="classic.html">Play the classic 2D version</a></div>';
+    }
+    window.addEventListener('error', function (e) { showError((e.message || 'Error') + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : '')); });
+    window.addEventListener('unhandledrejection', function (e) { showError(e.reason && e.reason.message || e.reason); });
+    setTimeout(function () { showError('It is taking a long time to load. Check the internet connection, or try the 2D version.'); }, 20000);
+    // 3) Load the game (three.js is bundled inside it).
+    var s = document.createElement('script');
+    s.src = 'game.min.js?v=2';
+    s.onerror = function () { showError('Could not download the game file.'); };
+    document.body.appendChild(s);
+  })();
 </script>
 </body>
 </html>

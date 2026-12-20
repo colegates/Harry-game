@@ -20,3 +20,9 @@ The original 2D version is still playable at [/classic.html](https://harry.coleg
 
 Hit an alien while it's diving at you for **double points**!
 Wave 4 unlocks double shot, wave 8 unlocks triple shot, and every 4 waves you get an extra life.
+
+## For grown-ups: how it's built
+- Game code lives in `src/game.js`; three.js is in `lib/three`.
+- Run `sh build.sh` to bundle them into `game.min.js` (the file the page loads). Commit `game.min.js` too.
+- Pushing to `main` publishes to https://harry.colegates.co.uk within a few minutes.
+- Devices that can't do 3D (no WebGL 2) are sent to the 2D version automatically.
