@@ -26,6 +26,6 @@ Area 3 unlocks double shot, area 6 unlocks triple shot, you get an extra life ev
 
 ## For grown-ups: how it's built
 - Game code lives in `src/game.js`; three.js is in `lib/three`.
-- Run `sh build.sh` to bundle them into `game.min.js` (the file the page loads). Commit `game.min.js` too.
+- Run `sh build.sh` to bundle them into `js/game-<hash>.js` (a new name every build, so browsers never mix old and new files) and point `index.html` at it. Commit both.
 - Pushing to `main` publishes to https://harry.colegates.co.uk within a few minutes.
 - Devices that can't do 3D (no WebGL 2) are sent to the 2D version automatically.
