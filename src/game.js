@@ -421,7 +421,7 @@ function explode(p, col, size) {
   r.position.copy(p); r.lookAt(camera.position); scene.add(r);
   rings.push({ m: r, t: 0, life: 0.5, max: 9 * size });
   const l = flashLights.reduce((a, b) => a.intensity < b.intensity ? a : b);
-  l.position.copy(p); l.intensity = 700 * size * size; l.color.setRGB(1, 0.6, 0.3);
+  l.position.copy(p); l.intensity = Math.min(450, 350 * size * size); l.color.setRGB(1, 0.6, 0.3);
 }
 function blast(p, kindName, size) {
   explode(p, KIND[kindName] ? KIND[kindName].col : [0.4, 1, 1], size);
@@ -478,6 +478,7 @@ const SFX = {
   hurt()  { noise(0.9, 0.55, 1600); tone(700, 55, 0.8, 'sawtooth', 0.15); },
   wave()  { [523, 659, 784, 1047].forEach((f, i) => tone(f, f, 0.16, 'square', 0.05, i * 0.1)); },
   power() { [660, 880, 1320, 1760].forEach((f, i) => tone(f, f * 1.02, 0.12, 'triangle', 0.07, i * 0.07)); },
+  launch() { noise(1.0, 0.35, 1400); tone(180, 900, 0.7, 'sawtooth', 0.05); },
   over()  { [392, 330, 262, 196].forEach((f, i) => tone(f, f * 0.97, 0.4, 'triangle', 0.12, i * 0.28)); },
 };
 
@@ -488,6 +489,9 @@ let state = 'title', time = 0, score = 0, best = +(localStorage.getItem('saucerB
 let wave = 0, lives = 3, shake = 0, overT = 0, paused = false, newBest = false;
 let bullets = [], shots = [], enemies = [];
 let diveT = 0, formT = 0, waveDelay = 0, spawned = false, formCols = 4, formRows = 2;
+// rockets: earn one for every KILLS_PER_ROCKET aliens you zap with lasers
+const KILLS_PER_ROCKET = 10, MAX_ROCKETS = 3;
+let rockets = 0, rocketCharge = 0, rocketsLive = [], everUnlocked = false;
 
 const saucer = makeSaucer(); scene.add(saucer);
 const player = { pos: V(), prev: V(), vel: V(), inv: 0, cool: 0, dead: 0 };
@@ -536,6 +540,10 @@ function hud() {
   $('score').textContent = 'SCORE ' + score;
   $('best').textContent = 'BEST ' + Math.max(best, score);
   $('lives').textContent = '🛸'.repeat(Math.max(0, lives));
+  $('rocketCount').textContent = '🚀 × ' + rockets;
+  $('rocketFill').style.width = (rockets >= MAX_ROCKETS ? 100 : rocketCharge / KILLS_PER_ROCKET * 100) + '%';
+  $('rocketBtnN').textContent = rockets;
+  $('rocketBtn').classList.toggle('ready', rockets > 0);
   $('wave').textContent = 'WAVE ' + wave;
 }
 function setMuteIcon() { $('muteBtn').textContent = muted ? '🔇' : '🔊'; }
@@ -561,8 +569,8 @@ function floatText(p, text, col) {
 function hurtFlash() { const h = $('hurt'); h.style.transition = 'none'; h.style.opacity = 1; requestAnimationFrame(() => { h.style.transition = 'opacity .6s'; h.style.opacity = 0; }); }
 
 $('howto').innerHTML = touchy
-  ? 'Drag your finger to fly • Fires automatically!<br><small>Blast the aliens! Hit divers for DOUBLE points!</small>'
-  : 'Arrow keys / WASD to fly • Hold SPACE to fire<br><small>Blast the aliens! Hit divers for DOUBLE points! &nbsp;P = pause, M = mute</small>';
+  ? 'Drag your finger to fly • Fires automatically!<br><small>Zap 10 aliens to earn a 🚀 rocket! Blast the aliens! Hit divers for DOUBLE points!</small>'
+  : 'Arrow keys / WASD to fly • Hold SPACE to fire • R = rocket<br><small>Zap 10 aliens to earn a 🚀 rocket! &nbsp;P = pause, M = mute</small>';
 $('goText').textContent = touchy ? 'TAP TO START' : 'PRESS SPACE OR CLICK TO START';
 $('againText').textContent = touchy ? 'TAP TO PLAY AGAIN' : 'PRESS SPACE OR CLICK TO PLAY AGAIN';
 $('resumeText').textContent = touchy ? 'Tap to keep playing' : 'Press SPACE or P to keep playing';
@@ -571,7 +579,7 @@ function titleScreen() {
   state = 'title';
   $('bestTitle').textContent = best > 0 ? 'Best score: ' + best : '';
   show('title', true); show('over', false);
-  $('hud').classList.add('hidden'); $('wave').classList.add('hidden'); $('pauseBtn').classList.add('hidden');
+  $('hud').classList.add('hidden'); $('wave').classList.add('hidden'); $('pauseBtn').classList.add('hidden'); $('rocketBtn').classList.add('hidden');
   reticle.visible = false; saucer.visible = true;
   buildDemo();
 }
@@ -583,17 +591,19 @@ function clearWorld() {
   enemies.forEach(e => scene.remove(e.g)); enemies = [];
   bullets.forEach(b => scene.remove(b.m)); bullets = [];
   shots.forEach(s => scene.remove(s.m)); shots = [];
+  rocketsLive.forEach(r => scene.remove(r.g)); rocketsLive = [];
 }
 function start() {
   audio();
   demo.forEach(d => scene.remove(d)); demo = [];
   clearWorld();
   score = 0; wave = 0; lives = 3; newBest = false;
+  rockets = 0; rocketCharge = 0; everUnlocked = false;
   player.pos.set(0, -2, 0); player.inv = 2.2; player.cool = 0; player.dead = 0;
   saucer.visible = true; saucer.rotation.set(0, 0, 0);
   state = 'play'; setPaused(false); drag = null;
   show('title', false); show('over', false);
-  $('hud').classList.remove('hidden'); $('wave').classList.remove('hidden'); $('pauseBtn').classList.remove('hidden');
+  $('hud').classList.remove('hidden'); $('wave').classList.remove('hidden'); $('pauseBtn').classList.remove('hidden'); $('rocketBtn').classList.remove('hidden');
   reticle.visible = true;
   nextWave();
 }
@@ -649,7 +659,7 @@ function gameOver() {
   $('finalWave').textContent = 'You reached wave ' + wave;
   $('newBest').classList.toggle('hidden', !newBest);
   $('againText').classList.add('hidden');
-  show('over', true); $('pauseBtn').classList.add('hidden');
+  show('over', true); $('pauseBtn').classList.add('hidden'); $('rocketBtn').classList.add('hidden');
   reticle.visible = false;
   SFX.over();
 }
@@ -662,16 +672,112 @@ function playerHit() {
   player.dead = 1.8; saucer.visible = false; reticle.visible = false;
   shots.forEach(s => scene.remove(s.m)); shots = [];
 }
-function killEnemy(e) {
+function killEnemy(e, byRocket) {
   const k = KIND[e.type], mult = e.state === 'dive' ? 2 : 1, pts = k.pts * mult;
-  score += pts; hud();
+  score += pts;
+  if (!byRocket) chargeRocket();
+  hud();
   floatText(e.pos, (mult > 1 ? 'x2 ' : '') + pts, mult > 1 ? '#ffef5a' : '#fff');
   e.g.userData.mats.forEach(m => m.emissive && m.emissive.setRGB(0, 0, 0));
   const big = e.type === 'brute';
-  blast(e.pos, e.type, big ? 1.8 : 1);
+  blast(e.pos, e.type, (big ? 1.8 : 1) * (byRocket ? 0.5 : 1));
   throwDebris(e.pos, e.g.userData.mats, big ? 12 : 7);
   if (big) { SFX.big(); shake = Math.max(shake, 0.8); } else { SFX.boom(); shake = Math.max(shake, 0.35); }
   scene.remove(e.g);
+}
+
+// ============================================================
+//  ROCKETS 🚀
+// ============================================================
+function chargeRocket() {
+  if (rockets >= MAX_ROCKETS) return;
+  rocketCharge++;
+  if (rocketCharge >= KILLS_PER_ROCKET) {
+    rocketCharge = 0; rockets++;
+    SFX.power();
+    bannerShow(everUnlocked ? 'ROCKET READY!' : 'ROCKET UNLOCKED!', touchy ? 'Tap the 🚀 button to fire it!' : 'Press R to fire it!');
+    everUnlocked = true;
+  }
+}
+const rocketWhite = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, metalness: 0.35, roughness: 0.3 });
+const rocketRed = new THREE.MeshStandardMaterial({ color: 0xe0201c, metalness: 0.35, roughness: 0.3 });
+const flameMat = new THREE.SpriteMaterial({ map: glowTex, color: new THREE.Color(5, 2.2, 0.5), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false });
+function makeRocket() {
+  // built pointing up (+y); we turn it to face where it's flying
+  const g = new THREE.Group();
+  g.add(mesh(G.cyl, rocketWhite, [0, 0, 0], [0.32, 2.2, 0.32]));
+  g.add(mesh(G.cone, rocketRed, [0, 1.5, 0], [0.32, 0.8, 0.32]));
+  g.add(mesh(G.cyl, rocketRed, [0, 0.45, 0], [0.335, 0.22, 0.335]));
+  g.add(mesh(G.cyl, M.darkMetal, [0, -1.2, 0], [0.22, 0.25, 0.22]));
+  for (let i = 0; i < 4; i++) {
+    const a = i / 4 * TAU, f = mesh(G.box, rocketRed, [Math.cos(a) * 0.45, -0.8, Math.sin(a) * 0.45], [0.5, 0.65, 0.06]);
+    f.rotation.y = -a; g.add(f);
+  }
+  const flame = new THREE.Sprite(flameMat); flame.scale.set(1.3, 2.6, 1); flame.position.y = -1.9; g.add(flame);
+  g.userData.flame = flame;
+  g.scale.setScalar(1.15);
+  return g;
+}
+function pickTarget() {
+  const A = aimPoint(); let best = null, bd = 1e9;
+  for (const e of enemies) {
+    if (e.hp <= 0 || e.pos.z < -120) continue;
+    const d = e.pos.distanceTo(A);
+    if (d < bd) { bd = d; best = e; }
+  }
+  return best;
+}
+function launchRocket() {
+  if (rockets <= 0 || state !== 'play' || paused || player.dead > 0) return;
+  rockets--; hud();
+  const g = makeRocket();
+  g.position.copy(player.pos).add({ x: 0, y: 0.8, z: -1 }); scene.add(g);
+  rocketsLive.push({ g, v: V().set(0, 8, -18), t: 0, target: pickTarget() });
+  SFX.launch();
+}
+function rocketBoom(p) {
+  explode(p, [1, 0.6, 0.15], 2.4);
+  explode(p, [1, 0.95, 0.4], 1.2);
+  SFX.big(); SFX.boom(); shake = Math.max(shake, 1.5);
+  floatText(p, 'KABOOM!', '#ff9a2e');
+  const R = 11;
+  for (const e of enemies) {
+    if (e.hp > 0 && e.pos.distanceTo(p) < R + KIND[e.type].r) {
+      e.hp -= 5; e.flash = 0.12;
+      if (e.hp <= 0) killEnemy(e, true);
+    }
+  }
+  enemies = enemies.filter(e => e.hp > 0);
+}
+const rdir = V();
+function updateRockets(dt) {
+  for (let i = rocketsLive.length - 1; i >= 0; i--) {
+    const r = rocketsLive[i]; r.t += dt;
+    if (!r.target || r.target.hp <= 0 || !enemies.includes(r.target)) r.target = pickTarget();
+    const speed = Math.min(80, 22 + r.t * 70);
+    if (r.target && r.t > 0.15) {
+      const want = rdir.copy(r.target.pos).sub(r.g.position).normalize().multiplyScalar(speed);
+      r.v.lerp(want, Math.min(1, dt * 5));
+    }
+    r.v.setLength(speed);
+    r.g.position.addScaledVector(r.v, dt);
+    rdir.copy(r.v).normalize();
+    r.g.quaternion.setFromUnitVectors(UP, rdir);
+    r.g.userData.flame.scale.set(1.2 + Math.random() * 0.4, 2.2 + Math.random() * 1.2, 1);
+    // fiery smoke trail
+    const p = r.g.position, bx = p.x - rdir.x * 2.2, by = p.y - rdir.y * 2.2, bz = p.z - rdir.z * 2.2;
+    for (let k = 0; k < 3; k++) {
+      fire.add({ x: bx, y: by, z: bz, vx: rand(-2, 2) - rdir.x * 6, vy: rand(-2, 2) - rdir.y * 6, vz: rand(-2, 2) - rdir.z * 6, drag: 4, life: rand(0.15, 0.35),
+        c0: [5, 3, 1], c1: [1.2, 0.2, 0.05], s0: rand(0.8, 1.4), s1: 0.3, a: 1 });
+    }
+    smoke.add({ x: bx, y: by, z: bz, vx: rand(-1, 1), vy: rand(-1, 1), vz: rand(-1, 1), drag: 1.5, lift: 0.5, life: rand(1, 1.6),
+      c0: [0.55, 0.52, 0.55], c1: [0.12, 0.11, 0.14], s0: 0.8, s1: rand(3, 4.5), a: 0.45, fadeIn: true });
+    const hit = r.target && p.distanceTo(r.target.pos) < KIND[r.target.type].r + 1.2;
+    if (hit || r.t > 4 || p.z < -200) {
+      rocketBoom(p.clone());
+      scene.remove(r.g); rocketsLive.splice(i, 1);
+    }
+  }
 }
 
 // ============================================================
@@ -684,6 +790,7 @@ addEventListener('keydown', e => {
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
   audio();
   if (e.code === 'KeyM') toggleMute();
+  if ((e.code === 'KeyR' || e.code === 'KeyE') && !e.repeat) launchRocket();
   if ((e.code === 'KeyP' || e.code === 'Escape') && state === 'play') setPaused(!paused);
   if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) {
     if (state === 'title' || (state === 'over' && overT > 1.2)) start();
@@ -694,6 +801,7 @@ addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; drag = null; if (state === 'play') setPaused(true); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play') setPaused(true); });
 
+$('rocketBtn').addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); audio(); launchRocket(); });
 $('muteBtn').addEventListener('pointerdown', e => { e.stopPropagation(); audio(); toggleMute(); });
 $('pauseBtn').addEventListener('pointerdown', e => { e.stopPropagation(); if (state === 'play') setPaused(!paused); });
 for (const id of ['title', 'over']) $(id).addEventListener('pointerdown', e => {
@@ -818,6 +926,7 @@ function update(dt) {
 
   // bullets
   for (const b of bullets) { b.prev.copy(b.m.position); b.m.position.addScaledVector(b.v, dt); }
+  updateRockets(dt);
   // alien shots
   for (const s of shots) { s.m.position.addScaledVector(s.v, dt); s.m.rotation.y += dt * 5; }
 
@@ -966,7 +1075,7 @@ function frame(now) {
 
 resize(); setMuteIcon(); hud(); titleScreen();
 // tiny hook used by automated tests
-window.__ss = { player, limits, get enemies() { return enemies; }, get state() { return state; }, get score() { return score; }, setWave(w) { wave = w - 1; enemies.forEach(e => scene.remove(e.g)); enemies = []; nextWave(); }, get lives() { return lives; }, set lives(v) { lives = v; }, set inv(v) { player.inv = v; } };
+window.__ss = { player, limits, get enemies() { return enemies; }, get state() { return state; }, get score() { return score; }, setWave(w) { wave = w - 1; enemies.forEach(e => scene.remove(e.g)); enemies = []; nextWave(); }, get lives() { return lives; }, set lives(v) { lives = v; }, set inv(v) { player.inv = v; }, get rockets() { return rockets; }, get charge() { return rocketCharge; }, get flying() { return rocketsLive.length; } };
 look.set(0, 1, -6);
 $('loading').style.display = 'none';
 requestAnimationFrame(frame);

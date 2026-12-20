@@ -21,6 +21,15 @@
   #lives{font-size:20px;margin-top:6px;letter-spacing:3px}
   #wave{top:16px;left:50%;transform:translateX(-50%);font-size:20px;color:#ffef5a;text-shadow:0 0 10px #fa0}
   @media (max-width:520px){#wave{top:64px;left:auto;right:14px;transform:none;font-size:16px}}
+  #rocketHud{margin-top:8px;font-size:16px;display:flex;align-items:center;gap:8px}
+  .rbar{width:90px;height:9px;border-radius:5px;background:rgba(255,255,255,.15);overflow:hidden;border:1px solid rgba(255,255,255,.25)}
+  #rocketFill{height:100%;width:0;background:linear-gradient(90deg,#ff5a3d,#ffb52e);transition:width .25s}
+  #rocketBtn{position:fixed;right:18px;bottom:22px;width:78px;height:78px;border-radius:50%;font-size:34px;z-index:5;cursor:pointer;
+    border:3px solid rgba(255,255,255,.25);background:rgba(60,60,80,.45);color:#fff;opacity:.45;padding:0;
+    backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+  #rocketBtn span{position:absolute;right:-4px;top:-4px;min-width:24px;height:24px;border-radius:12px;background:#ff5a3d;font-size:15px;font-weight:900;line-height:24px}
+  #rocketBtn.ready{opacity:1;border-color:#ffb52e;background:rgba(255,120,40,.35);animation:pulse 1s ease-in-out infinite}
+  @keyframes pulse{50%{box-shadow:0 0 26px #ff8a2e;transform:scale(1.07)}}
   #btns{position:fixed;top:10px;right:10px;display:flex;gap:10px;z-index:5}
   #btns button{width:46px;height:46px;border-radius:12px;border:1.5px solid rgba(255,255,255,.3);
     background:rgba(255,255,255,.12);color:#fff;font-size:19px;cursor:pointer;padding:0;
@@ -60,9 +69,10 @@
 <div id="stage"></div>
 <div id="hurt"></div>
 
-<div id="hud" class="ui hidden"><div id="score">SCORE 0</div><div id="best">BEST 0</div><div id="lives"></div></div>
+<div id="hud" class="ui hidden"><div id="score">SCORE 0</div><div id="best">BEST 0</div><div id="lives"></div><div id="rocketHud"><span id="rocketCount">🚀 × 0</span><div class="rbar"><div id="rocketFill"></div></div></div></div>
 <div id="wave" class="ui hidden">WAVE 1</div>
 <div id="banner" class="ui"><div class="b1"></div><div class="b2"></div></div>
+<button id="rocketBtn" class="hidden" aria-label="Fire rocket">🚀<span id="rocketBtnN">0</span></button>
 <div id="btns"><button id="pauseBtn" class="hidden" aria-label="Pause">❚❚</button><button id="muteBtn" aria-label="Sound">🔊</button></div>
 
 <div id="title" class="screen">

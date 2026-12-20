@@ -10,8 +10,8 @@ The original 2D version is still playable at [/classic.html](https://harry.coleg
 **Play it:** https://harry.colegates.co.uk
 
 ## Controls
-- **Keyboard:** Arrow keys / WASD to fly (the target ring shows where your lasers will go), hold SPACE to fire, P to pause, M for mute
-- **Touch screen:** drag your finger to fly, it fires automatically
+- **Keyboard:** Arrow keys / WASD to fly (the target ring shows where your lasers will go), hold SPACE to fire, R to launch a rocket, P to pause, M for mute
+- **Touch screen:** drag your finger to fly, it fires automatically, tap 🚀 to launch a rocket
 
 ## Aliens
 - 🟢 **Blobs** – 100 points
@@ -19,6 +19,9 @@ The original 2D version is still playable at [/classic.html](https://harry.coleg
 - 🔴 **Brutes** – 400 points, tough, fire triple shots
 
 Hit an alien while it's diving at you for **double points**!
+
+## 🚀 Rockets
+Every 10 aliens you zap with lasers earns you a rocket (you can carry 3). Press **R** (or tap the 🚀 button) to launch it — it chases the alien nearest your target ring and blows up everything around it!
 Wave 4 unlocks double shot, wave 8 unlocks triple shot, and every 4 waves you get an extra life.
 
 ## For grown-ups: how it's built
