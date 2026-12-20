@@ -1,13 +1,16 @@
-# Saucer Strike 🛸
+# Saucer Strike 3D 🛸
 
 A space shooter designed by Harry (age 10) and built with Claude.
 
-Fly your flying saucer and blast waves of aliens! It gets harder every wave.
+Fly your shiny metal flying saucer through deep space and blast waves of 3D aliens! It gets harder every wave.
+
+Built with [three.js](https://threejs.org) (in `lib/three`, MIT licence) — real 3D models, lighting, glow and explosions.
+The original 2D version is still playable at [/classic.html](https://harry.colegates.co.uk/classic.html).
 
 **Play it:** https://harry.colegates.co.uk
 
 ## Controls
-- **Keyboard:** Arrow keys / WASD to fly, hold SPACE to fire, P to pause, M for mute
+- **Keyboard:** Arrow keys / WASD to fly (the target ring shows where your lasers will go), hold SPACE to fire, P to pause, M for mute
 - **Touch screen:** drag your finger to fly, it fires automatically
 
 ## Aliens
