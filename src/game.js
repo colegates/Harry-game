@@ -537,6 +537,109 @@ dome.position.copy(ARENA_C); dome.visible = false; scene.add(dome);   // the bar
 const edgeRing = new THREE.Mesh(new THREE.TorusGeometry(ARENA_R + 6, 0.5, 8, 160), bright(0.4, 2.2, 2.8));
 edgeRing.rotation.x = Math.PI / 2; edgeRing.position.y = GROUND_Y + 0.3; edgeRing.visible = false; scene.add(edgeRing);
 
+// ============================================================
+//  GIANT ROCKS + TUNNELS
+// ============================================================
+const rnoise = (x, y, z) => Math.sin(x * 1.7 + y * 0.3) * Math.sin(y * 1.9 + z * 0.7) * Math.sin(z * 1.3 + x * 0.5)
+  + 0.5 * Math.sin(x * 3.1 + z * 2.3 + y * 1.1) * Math.sin(y * 2.7 - x * 1.3);
+const bigRockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0.05 });
+function colorRock(geo, base, sc) {
+  const p = geo.attributes.position, col = new Float32Array(p.count * 3), c = new THREE.Color(base);
+  for (let i = 0; i < p.count; i++) {
+    const k = 0.68 + 0.2 * rnoise(p.getX(i) * sc, p.getY(i) * sc, p.getZ(i) * sc) + Math.random() * 0.07;
+    col[i * 3] = c.r * k; col[i * 3 + 1] = c.g * k; col[i * 3 + 2] = c.b * k;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+}
+const boulders = [];   // giant round rocks: { c: centre, r: radius }
+function addBoulder(x, y, z, r, floating) {
+  const geo = new THREE.IcosahedronGeometry(1, 4), p = geo.attributes.position, v = V();
+  const ox = rand(0, 50), oz = rand(0, 50);
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    v.multiplyScalar(r * (1 + 0.12 * rnoise(v.x * 2.2 + ox, v.y * 2.2, v.z * 2.2 + oz) + 0.04 * rnoise(v.x * 7, v.y * 7 + ox, v.z * 7)));
+    p.setXYZ(i, v.x, v.y, v.z);
+  }
+  geo.computeVertexNormals(); colorRock(geo, floating ? 0x857a90 : 0x6f6282, 0.12);
+  const m = new THREE.Mesh(geo, bigRockMat);
+  m.position.set(x, floating ? y : GROUND_Y + r * 0.55, z);
+  m.rotation.set(rand(0, TAU), rand(0, TAU), rand(0, TAU)); scene.add(m);
+  boulders.push({ c: m.position, r: r * 1.02, m, spin: floating ? V().set(rand(-0.06, 0.06), rand(-0.1, 0.1), rand(-0.06, 0.06)) : null });
+}
+const tunnels = [];    // rocks with a tunnel bored through them
+const T_IN = 8, T_OUT = 21, T_Y = GROUND_Y + 13;
+const crystalLight = [bright(0.4, 3, 4), bright(3.5, 0.6, 3), bright(0.6, 3.5, 1.2), bright(4, 3, 0.5)];
+function addTunnel(x, z, yaw, L) {
+  const outer = new THREE.Shape(), hole = new THREE.Path();
+  for (let i = 0; i < 28; i++) {
+    const a = i / 28 * TAU, rr = 19 + rand(-1.2, 1.2);
+    i ? outer.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : outer.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+  }
+  outer.closePath();
+  for (let i = 0; i < 22; i++) {
+    const a = i / 22 * TAU, rr = 9.3 + rand(0, 0.7);
+    i ? hole.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : hole.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+  }
+  hole.closePath(); outer.holes.push(hole);
+  const geo = new THREE.ExtrudeGeometry(outer, { depth: L, steps: Math.ceil(L / 4), bevelEnabled: true, bevelThickness: 2.5, bevelSize: 1.5, bevelSegments: 2, curveSegments: 4 });
+  geo.translate(0, 0, -L / 2);
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x0 = p.getX(i), y0 = p.getY(i), z0 = p.getZ(i);
+    p.setXYZ(i, x0 + rnoise(x0 * 0.22, y0 * 0.22 + 3, z0 * 0.22) * 1.1, y0 + rnoise(z0 * 0.22 + 1, x0 * 0.22, y0 * 0.22) * 1.1, z0 + rnoise(y0 * 0.2, z0 * 0.2 + 2, x0 * 0.2) * 0.8);
+  }
+  geo.computeVertexNormals(); colorRock(geo, 0x685b7a, 0.1);
+  const m = new THREE.Mesh(geo, bigRockMat);
+  m.position.set(x, T_Y, z); m.rotation.y = yaw; scene.add(m);
+  // glowing crystals light up the inside of the tunnel
+  const cg = new THREE.ConeGeometry(0.7, 3.2, 6);
+  for (let k = 0; k < 7; k++) {
+    const a = rand(0.2, Math.PI - 0.2) + (k % 2 ? Math.PI : 0), lz = -L / 2 + 4 + k * (L - 8) / 6;
+    const cr = new THREE.Mesh(cg, pick(crystalLight));
+    cr.position.set(Math.cos(a) * 8.6, Math.sin(a) * 8.6, lz);
+    cr.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-Math.cos(a), -Math.sin(a), 0));
+    m.add(cr);
+  }
+  tunnels.push({ pos: m.position, yaw, L, cos: Math.cos(yaw), sin: Math.sin(yaw) });
+}
+addTunnel(62, -42, 0.4, 50);
+addTunnel(-82, 28, 1.9, 46);
+addTunnel(8, -112, 1.2, 40);
+for (const [x, z, r] of [[-42, -58, 17], [104, 38, 22], [-112, -62, 19], [34, 92, 15], [-62, 100, 23], [118, -84, 17], [-134, 8, 14]]) addBoulder(x, 0, z, r, false);
+for (const [x, y, z, r] of [[0, 58, -24, 13], [-72, 62, -82, 11], [84, 48, 60, 12], [-32, 74, 72, 9]]) addBoulder(x, y, z, r, true);
+
+// pushOut: if point p is inside a rock, move it to just outside. m = how big the thing is.
+const _d = V();
+function pushOut(p, m) {
+  let hit = false;
+  for (const b of boulders) {
+    _d.copy(p).sub(b.c);
+    const d = _d.length(), R = b.r + m;
+    if (d < R) { if (d < 1e-3) _d.set(0, 1, 0); p.copy(b.c).addScaledVector(_d.normalize(), R); hit = true; }
+  }
+  for (const t of tunnels) {
+    const dx = p.x - t.pos.x, dy = p.y - t.pos.y, dz = p.z - t.pos.z;
+    let lx = dx * t.cos - dz * t.sin, lz = dx * t.sin + dz * t.cos, ly = dy;
+    const half = t.L / 2 + 2.5 + m;
+    if (Math.abs(lz) >= half) continue;
+    const r = Math.hypot(lx, ly), inner = T_IN - m, outer = T_OUT + m;
+    if (r <= inner || r >= outer) continue;
+    const toIn = r - inner, toOut = outer - r, toEnd = half - Math.abs(lz);
+    if (toEnd < toIn && toEnd < toOut) lz = Math.sign(lz || 1) * half;
+    else {
+      const nr = toIn < toOut ? Math.max(inner, 0) : outer, s = r < 1e-3 ? 0 : nr / r;
+      lx *= s; ly = r < 1e-3 ? nr : ly * s;
+    }
+    p.x = t.pos.x + lx * t.cos + lz * t.sin;
+    p.z = t.pos.z - lx * t.sin + lz * t.cos;
+    p.y = t.pos.y + ly;
+    hit = true;
+  }
+  return hit;
+}
+const _probe = V();
+const solidAt = (p, m = 0) => pushOut(_probe.copy(p), m);
+
 // space dust floating around you, so you can feel yourself moving
 const DUST = 700, DUSTBOX = 120;
 const dustBase = new Float32Array(DUST * 3), dustPos = new Float32Array(DUST * 3);
@@ -667,6 +770,19 @@ function drawRadar() {
     i === 0 ? c.moveTo(x, y) : c.lineTo(x, y);
   }
   c.stroke();
+  // rocks and tunnels (grey)
+  c.fillStyle = 'rgba(170,160,185,0.45)';
+  for (const b of boulders) {
+    if (Math.hypot(b.c.x - px, b.c.z - pz) > RADAR_RANGE) continue;
+    const [x, y] = toScreen(b.c.x, b.c.z); c.beginPath(); c.arc(x, y, Math.max(2, b.r * sc), 0, TAU); c.fill();
+  }
+  c.lineCap = 'butt';
+  for (const t of tunnels) {
+    if (Math.hypot(t.pos.x - px, t.pos.z - pz) > RADAR_RANGE) continue;
+    const [x1, y1] = toScreen(t.pos.x - t.sin * t.L / 2, t.pos.z - t.cos * t.L / 2), [x2, y2] = toScreen(t.pos.x + t.sin * t.L / 2, t.pos.z + t.cos * t.L / 2);
+    c.strokeStyle = 'rgba(170,160,185,0.5)'; c.lineWidth = T_OUT * 2 * sc; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
+    c.strokeStyle = 'rgba(255,230,120,0.7)'; c.lineWidth = 1.5; c.setLineDash([3, 3]); c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.setLineDash([]);
+  }
   for (const e of enemies) {
     const [x, y] = toScreen(e.pos.x, e.pos.z), dy = e.pos.y - player.pos.y;
     c.fillStyle = BLIP[e.type];
@@ -746,18 +862,28 @@ function nextArea() {
 function spawnArea() {
   const count = Math.min(40, 8 + area * 4);
   let made = 0;
+  // a few sneaky aliens hide inside the tunnels!
+  for (const t of tunnels) {
+    if (Math.random() < 0.35) continue;
+    const type = pickType(), k = KIND[type], hp = k.hp + (type === 'brute' ? Math.floor(area / 5) : 0);
+    const g = MAKERS[type](); g.position.set(t.pos.x + t.sin * rand(-t.L / 4, t.L / 4), T_Y - 1, t.pos.z + t.cos * rand(-t.L / 4, t.L / 4));
+    g.scale.setScalar(0.01); scene.add(g);
+    enemies.push({ type, g, pos: g.position, home: g.position.clone(), hp, max: hp, state: 'idle', t: rand(0, 10), age: -made * 0.1,
+                   ph: rand(0, TAU), flash: 0, shootT: rand(2, 6), vel: V(), chargeT: 0, small: true });
+    made++;
+  }
   while (made < count) {
     const n = Math.min(count - made, 2 + Math.floor(Math.random() * 4));
     const c = V();
     for (let tries = 0; tries < 40; tries++) {
       const a = rand(0, TAU), r = rand(20, 135);
       c.set(Math.cos(a) * r, rand(-18, 65), Math.sin(a) * r);
-      if (c.distanceTo(ARENA_C) < ARENA_R - 15 && c.distanceTo(player.pos) > 55) break;
+      if (c.distanceTo(ARENA_C) < ARENA_R - 15 && c.distanceTo(player.pos) > 55 && !solidAt(c, 12)) break;
     }
     for (let i = 0; i < n; i++) {
       const type = pickType(), k = KIND[type];
       const hp = k.hp + (type === 'brute' ? Math.floor(area / 5) : 0);
-      const g = MAKERS[type](); g.position.copy(c).add({ x: rand(-9, 9), y: rand(-4, 4), z: rand(-9, 9) });
+      const g = MAKERS[type](); g.position.copy(c).add({ x: rand(-9, 9), y: rand(-4, 4), z: rand(-9, 9) }); pushOut(g.position, k.r + 1.5);
       g.scale.setScalar(0.01); scene.add(g);
       enemies.push({ type, g, pos: g.position, home: g.position.clone(), hp, max: hp, state: 'idle', t: rand(0, 10), age: -i * 0.15 - made * 0.03,
                      ph: rand(0, TAU), flash: 0, shootT: rand(2, 6), vel: V(), chargeT: 0 });
@@ -900,7 +1026,7 @@ function updateRockets(dt) {
     smoke.add({ x: bx, y: by, z: bz, vx: rand(-1, 1), vy: rand(-1, 1), vz: rand(-1, 1), drag: 1.5, lift: 0.5, life: rand(1, 1.6),
       c0: [0.55, 0.52, 0.55], c1: [0.12, 0.11, 0.14], s0: 0.8, s1: rand(3, 4.5), a: 0.45, fadeIn: true });
     const hit = r.target && p.distanceTo(r.target.pos) < KIND[r.target.type].r + 1.2;
-    if (hit || r.t > 5 || p.y < GROUND_Y + 1) {
+    if (hit || r.t > 5 || p.y < GROUND_Y + 1 || solidAt(p)) {
       rocketBoom(p.clone());
       scene.remove(r.g); rocketsLive.splice(i, 1);
     }
@@ -989,6 +1115,12 @@ function fireBolt(from, dir) {
   bullets.push({ m, v: dir.clone().multiplyScalar(150), prev: from.clone(), t: 0 });
 }
 
+// is there a rock in the way between a and b?
+const _los = V();
+function clearView(a, b) {
+  for (let k = 1; k < 10; k++) if (solidAt(_los.copy(a).lerp(b, k / 10))) return false;
+  return true;
+}
 function findLock() {
   let best = null, bs = -1e9;
   for (const e of enemies) {
@@ -1000,7 +1132,7 @@ function findLock() {
     if (cosH < (dist < 25 ? 0.9 : 0.966)) continue;          // within about 15° of straight ahead
     if (Math.abs(Math.atan2(dy, h)) > 0.95) continue;           // not too far above/below
     const s = cosH * 4 - dist / 140;
-    if (s > bs) { bs = s; best = e; }
+    if (s > bs && clearView(player.pos, e.pos)) { bs = s; best = e; }
   }
   return best;
 }
@@ -1018,6 +1150,7 @@ function update(dt) {
   time += dt;
   shake = Math.max(0, shake - dt * 2.5);
   planet.rotation.y += dt * 0.01; moon.rotation.y += dt * 0.03;
+  for (const b of boulders) if (b.spin) { b.m.rotation.x += b.spin.x * dt; b.m.rotation.y += b.spin.y * dt; b.m.rotation.z += b.spin.z * dt; }
 
   // effects
   fire.update(dt); smoke.update(dt);
@@ -1068,6 +1201,7 @@ function update(dt) {
     player.vel.lerp(want, Math.min(1, dt * 3));
     player.pos.addScaledVector(player.vel, dt);
     clampArena(player.pos);
+    if (pushOut(player.pos, 2.2)) player.vel.multiplyScalar(0.6);
     player.inv -= dt; player.cool -= dt;
     // saucer leans into turns and tips forward when it speeds up
     player.bank += (inp.turn * 0.45 - player.bank) * Math.min(1, dt * 5);
@@ -1118,6 +1252,7 @@ function update(dt) {
         break;
       }
     }
+    if (!b.dead && solidAt(b.m.position)) { b.dead = true; sparks(b.m.position, [0.55, 0.5, 0.6]); }
     if (b.t > 1.3 || b.m.position.y < GROUND_Y) b.dead = true;
   }
   bullets = bullets.filter(b => { if (b.dead) scene.remove(b.m); return !b.dead; });
@@ -1131,7 +1266,7 @@ function update(dt) {
     }
     enemies = enemies.filter(e => e.hp > 0);
   }
-  shots = shots.filter(s => { const ok = s.t < 5 && s.m.position.y > GROUND_Y; if (!ok) scene.remove(s.m); return ok; });
+  shots = shots.filter(s => { const rock = solidAt(s.m.position); if (rock) sparks(s.m.position, [1, 0.3, 0.7]); const ok = !rock && s.t < 5 && s.m.position.y > GROUND_Y; if (!ok) scene.remove(s.m); return ok; });
 }
 
 const tmpH = V();
@@ -1156,7 +1291,8 @@ function updateEnemies(dt, active) {
     }
     const dist = e.pos.distanceTo(player.pos);
     if (e.state === 'idle') {
-      tmpH.set(e.home.x + Math.sin(e.t * 0.45 + e.ph) * 5, e.home.y + Math.sin(e.t * 1.1 + e.ph) * 1.5, e.home.z + Math.cos(e.t * 0.45 + e.ph) * 5);
+      const w = e.small ? 1.5 : 5;
+      tmpH.set(e.home.x + Math.sin(e.t * 0.45 + e.ph) * w, e.home.y + Math.sin(e.t * 1.1 + e.ph) * 1.5, e.home.z + Math.cos(e.t * 0.45 + e.ph) * w);
       e.pos.lerp(tmpH, Math.min(1, dt * 1.2));
     } else if (e.state === 'charge') {
       const spd = Math.min(34, 15 + lvl * 2) * (e.type === 'brute' ? 0.6 : 1);
@@ -1171,6 +1307,7 @@ function updateEnemies(dt, active) {
       else e.pos.addScaledVector(d.normalize(), Math.min(dl, 18 * dt));
     }
     if (e.pos.y < GROUND_Y + 3) e.pos.y = GROUND_Y + 3;
+    pushOut(e.pos, KIND[e.type].r * 0.85);
     // face the player when you're close
     if (dist < 150) e.g.lookAt(player.pos);
     else e.g.rotation.y += dt * 0.5;
@@ -1215,6 +1352,9 @@ function updateCamera(dt) {
     if (camera.position.y < GROUND_Y + 2) camera.position.y = GROUND_Y + 2;
     tmp2.copy(player.pos).addScaledVector(fwdV, 12); tmp2.y += 1.5;
     look.lerp(tmp2, 1 - Math.exp(-dt * 8));
+    // don't let the camera end up inside a rock: slide it in towards the saucer
+    tmp.copy(player.pos); tmp.y += 1.5;
+    for (let k = 0; k < 12 && solidAt(camera.position, 1); k++) camera.position.lerp(tmp, 0.25);
   }
   camera.lookAt(look);
   if (shake > 0) {

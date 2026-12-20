@@ -4,6 +4,8 @@ A space shooter designed by Harry (age 10) and built with Claude.
 
 Fly your shiny metal flying saucer anywhere you like around a huge alien-planet arena — forwards, backwards, up, down, left and right — and hunt down **every alien** in each area. Use the radar to find them! Each new area has more aliens.
 
+The arena has **giant boulders**, **floating space rocks** and **rock tunnels you can fly through** (lit by glowing crystals — and some aliens hide inside!). Rocks block lasers, so you can take cover behind them.
+
 Built with [three.js](https://threejs.org) (in `lib/three`, MIT licence) — real 3D models, lighting, glow and explosions.
 The original 2D version is still playable at [/classic.html](https://harry.colegates.co.uk/classic.html).
 
