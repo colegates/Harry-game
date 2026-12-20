@@ -12,4 +12,5 @@ H=$(sha256sum game.min.js | cut -c1-10)
 mkdir -p js
 cp game.min.js "js/game-$H.js"
 sed -i -E "s#(s\.src = ')[^']*(';)#\1js/game-$H.js\2#" index.html
+sed -i -E "s#(<div id=\"ver\" class=\"ui\">)[^<]*(</div>)#\1version $H · $(date -u +%Y-%m-%d)\2#" index.html
 echo "built js/game-$H.js"

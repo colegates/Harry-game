@@ -166,6 +166,7 @@ const KIND = {
   blob:  { r: 1.9, hp: 1, pts: 100, col: [0.25, 1, 0.35] },
   squid: { r: 2.1, hp: 2, pts: 200, col: [0.7, 0.3, 1] },
   brute: { r: 2.8, hp: 3, pts: 400, col: [1, 0.25, 0.15] },
+  boss:  { r: 9.5, hp: 60, pts: 5000, col: [1, 0.3, 0.9] },
 };
 
 function makeBlob() {
@@ -246,7 +247,58 @@ function makeBrute() {
   } };
   return g;
 }
-const MAKERS = { blob: makeBlob, squid: makeSquid, brute: makeBrute };
+// THE BOSS: a giant one-eyed alien queen with a spiky gold crown and huge tentacles
+function makeBoss() {
+  const g = new THREE.Group();
+  const body = new THREE.MeshPhysicalMaterial({ color: 0x8a1670, roughness: 0.3, clearcoat: 0.8, clearcoatRoughness: 0.2, emissive: 0x2a0020, iridescence: 0.6, envMapIntensity: 0.6 });
+  const dark = new THREE.MeshPhysicalMaterial({ color: 0x4a0b44, roughness: 0.4, clearcoat: 0.5, emissive: 0x100008 });
+  const b = mesh(G.sphere, body, [0, 0, 0], [6.2, 5.2, 5.8]); g.add(b);
+  g.add(mesh(G.sphere, dark, [0, -3.6, 0], [5.4, 1.4, 5.2]));
+  // one giant eye
+  const eye = mesh(G.sphere, M.eyeWhite, [0, 1.0, 4.6], 2.4);
+  const pupil = mesh(G.sphereLo, M.pupil, [0, 0, 0.62], 0.5); eye.add(pupil); g.add(eye);
+  const iris = mesh(G.torus, M.glowOrange, [0, 1.0, 6.85], [0.95, 0.95, 0.6]); g.add(iris);
+  // angry brows and a toothy mouth
+  for (const s of [-1, 1]) { const br = mesh(G.box, M.darkMetal, [s * 1.6, 3.7, 4.6], [2.6, 0.45, 0.7]); br.rotation.z = -s * 0.38; g.add(br); }
+  g.add(mesh(G.box, M.mouth, [0, -1.9, 5.0], [4.2, 0.9, 0.8]));
+  for (let i = 0; i < 8; i++) { const t = mesh(G.cone, M.tooth, [-1.75 + i * 0.5, -1.55, 5.35], [0.22, 0.6, 0.22]); t.rotation.x = Math.PI; g.add(t); }
+  // gold crown of spikes
+  const crown = new THREE.Group(); crown.position.y = 4.4; g.add(crown);
+  for (let i = 0; i < 9; i++) {
+    const a = i / 9 * TAU, h = i % 2 ? 2.2 : 3.2;
+    const sp = mesh(G.cone, M.gold, [Math.cos(a) * 2.6, h / 2, Math.sin(a) * 2.6], [0.55, h, 0.55]);
+    sp.rotation.z = -Math.cos(a) * 0.3; sp.rotation.x = Math.sin(a) * 0.3; crown.add(sp);
+    crown.add(mesh(G.sphereLo, M.glowYellow, [Math.cos(a) * 2.6 * 1.12, h + 0.1, Math.sin(a) * 2.6 * 1.12], 0.3));
+  }
+  // glowing spinning belt
+  const belt = new THREE.Group(); g.add(belt);
+  const ring = mesh(G.torus, M.darkMetal, [0, 0, 0], [6.1, 6.1, 1.6]); ring.rotation.x = Math.PI / 2; belt.add(ring);
+  for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; belt.add(mesh(G.sphereLo, i % 2 ? M.glowOrange : M.glowYellow, [Math.cos(a) * 6.4, 0, Math.sin(a) * 6.4], 0.45)); }
+  // big wavy tentacles
+  const tents = [];
+  for (let i = 0; i < 8; i++) {
+    const a = i / 8 * TAU + 0.2;
+    let parent = new THREE.Group(); parent.position.set(Math.cos(a) * 3.6, -3.8, Math.sin(a) * 3.6); g.add(parent);
+    const chain = []; let w = 0.75;
+    for (let k = 0; k < 4; k++) {
+      const piv = new THREE.Group(); piv.add(mesh(G.taper, dark, [0, -1.1, 0], [w, 2.3, w])); parent.add(piv); chain.push(piv);
+      const next = new THREE.Group(); next.position.y = -2.2; piv.add(next); parent = next; w *= 0.75;
+    }
+    parent.add(mesh(G.sphereLo, M.glowYellow, [0, -0.1, 0], 0.3));
+    tents.push({ chain, a });
+  }
+  g.userData = { mats: [body, dark], anim: (t) => {
+    belt.rotation.y = t * 0.8; crown.rotation.y = -t * 0.3;
+    const sq = 1 + Math.sin(t * 2.5) * 0.03; b.scale.set(6.2 * sq, 5.2 / sq, 5.8 * sq);
+    pupil.position.x = Math.sin(t * 1.3) * 0.15;
+    tents.forEach((tn, i) => tn.chain.forEach((p, k) => {
+      p.rotation.x = Math.sin(t * 2.2 + i + k * 0.8) * 0.3 * Math.sin(tn.a) + (k === 0 ? 0.35 * Math.sin(tn.a) : 0);
+      p.rotation.z = Math.cos(t * 2.2 + i + k * 0.8) * 0.3 * Math.cos(tn.a) - (k === 0 ? 0.35 * Math.cos(tn.a) : 0);
+    }));
+  } };
+  return g;
+}
+const MAKERS = { blob: makeBlob, squid: makeSquid, brute: makeBrute, boss: makeBoss };
 
 // ============================================================
 //  YOUR FLYING SAUCER
@@ -433,6 +485,7 @@ const SFX = {
   wave()  { [523, 659, 784, 1047].forEach((f, i) => tone(f, f, 0.16, 'square', 0.05, i * 0.1)); },
   power() { [660, 880, 1320, 1760].forEach((f, i) => tone(f, f * 1.02, 0.12, 'triangle', 0.07, i * 0.07)); },
   launch() { noise(1.0, 0.35, 1400); tone(180, 900, 0.7, 'sawtooth', 0.05); },
+  roar()  { tone(90, 45, 1.4, 'sawtooth', 0.12); tone(140, 60, 1.3, 'square', 0.05); noise(1.2, 0.25, 700); },
   over()  { [392, 330, 262, 196].forEach((f, i) => tone(f, f * 0.97, 0.4, 'triangle', 0.12, i * 0.28)); },
 };
 
@@ -655,6 +708,7 @@ let state = 'title', time = 0, score = 0, best = +(localStorage.getItem('saucerB
 let area = 0, lives = 3, shake = 0, overT = 0, paused = false, newBest = false;
 let bullets = [], shots = [], enemies = [];
 let chargeT = 0, spawned = false, clearT = 0;
+let bossPhase = false, boss = null;   // a boss arrives when every normal alien in the area is gone
 // rockets: earn one for every KILLS_PER_ROCKET aliens you zap with lasers
 const KILLS_PER_ROCKET = 10, MAX_ROCKETS = 3;
 let rockets = 0, rocketCharge = 0, rocketsLive = [], everUnlocked = false;
@@ -708,7 +762,10 @@ function hud() {
   $('rocketFill').style.width = (rockets >= MAX_ROCKETS ? 100 : rocketCharge / KILLS_PER_ROCKET * 100) + '%';
   $('rocketBtnN').textContent = rockets;
   $('rocketBtn').classList.toggle('ready', rockets > 0);
-  $('wave').textContent = spawned ? 'AREA ' + area + ' • 👾 ' + enemies.length + ' LEFT' : 'AREA ' + area;
+  $('wave').textContent = !spawned ? 'AREA ' + area : boss ? 'AREA ' + area + ' • ⚠ BOSS!' : 'AREA ' + area + ' • 👾 ' + enemies.length + ' LEFT';
+  const showBoss = !!boss && state === 'play';
+  $('bossBar').classList.toggle('hidden', !showBoss);
+  if (showBoss) $('bossFill').style.width = Math.max(0, boss.hp / boss.max * 100) + '%';
 }
 function setMuteIcon() { $('muteBtn').textContent = muted ? '🔇' : '🔊'; }
 function toggleMute() { muted = !muted; localStorage.setItem('saucerMuted', muted ? '1' : '0'); setMuteIcon(); }
@@ -734,13 +791,15 @@ function floatText(p, text, col) {
 function hurtFlash() { const h = $('hurt'); h.style.transition = 'none'; h.style.opacity = 1; requestAnimationFrame(() => { h.style.transition = 'opacity .6s'; h.style.opacity = 0; }); }
 function playUI(on) {
   for (const id of ['hud', 'wave', 'pauseBtn', 'rocketBtn', 'radar']) $(id).classList.toggle('hidden', !on);
+  if (!on) $('bossBar').classList.add('hidden');
+  $('ver').classList.toggle('hidden', on);
   $('touchCtl').classList.toggle('hidden', !(on && touchy));
 }
 
 // ---- radar ----
 const radar = $('radar'), rctx = radar.getContext('2d');
 const RADAR_RANGE = 200;
-const BLIP = { blob: '#54ff6a', squid: '#c77bff', brute: '#ff5b4d' };
+const BLIP = { blob: '#54ff6a', squid: '#c77bff', brute: '#ff5b4d', boss: '#ff3df0' };
 function drawRadar() {
   const dpr = Math.min(devicePixelRatio || 1, 2), size = radar.clientWidth;
   if (radar.width !== Math.round(size * dpr)) { radar.width = radar.height = Math.round(size * dpr); }
@@ -789,8 +848,13 @@ function drawRadar() {
     c.beginPath();
     if (dy > 10) { c.moveTo(x, y - 5); c.lineTo(x + 4.5, y + 3); c.lineTo(x - 4.5, y + 3); }
     else if (dy < -10) { c.moveTo(x, y + 5); c.lineTo(x + 4.5, y - 3); c.lineTo(x - 4.5, y - 3); }
-    else c.arc(x, y, e.type === 'brute' ? 4.5 : 3.5, 0, TAU);
+    else c.arc(x, y, e.type === 'boss' ? 7 : e.type === 'brute' ? 4.5 : 3.5, 0, TAU);
     c.fill();
+  }
+  if (boss) {
+    const [x, y] = toScreen(boss.pos.x, boss.pos.z);
+    c.strokeStyle = 'rgba(255,61,240,' + (0.5 + Math.sin(time * 8) * 0.4) + ')'; c.lineWidth = 2;
+    c.beginPath(); c.arc(x, y, 10 + Math.sin(time * 8) * 2, 0, TAU); c.stroke();
   }
   // you
   c.fillStyle = '#fff'; c.beginPath(); c.moveTo(R, R - 7); c.lineTo(R + 5, R + 5); c.lineTo(R - 5, R + 5); c.fill();
@@ -821,6 +885,7 @@ function clearWorld() {
   bullets.forEach(b => scene.remove(b.m)); bullets = [];
   shots.forEach(s => scene.remove(s.m)); shots = [];
   rocketsLive.forEach(r => scene.remove(r.g)); rocketsLive = [];
+  boss = null; bossPhase = false;
 }
 function start() {
   audio();
@@ -855,6 +920,7 @@ function nextArea() {
   if (msgs.length) SFX.power(); else SFX.wave();
   groundMat.color.setHex(GROUND_TINTS[(area - 1) % GROUND_TINTS.length]);
   shots.forEach(s => scene.remove(s.m)); shots = [];
+  bossPhase = false; boss = null;
   spawnArea();
   chargeT = 6;
   hud();
@@ -892,6 +958,27 @@ function spawnArea() {
   }
   spawned = true;
 }
+function bossHP() { return 40 + area * 20; }
+function spawnBoss() {
+  bossPhase = true;
+  const k = KIND.boss, c = V();
+  // appear in front of you, a good way off, somewhere not inside a rock
+  for (let tries = 0; tries < 60; tries++) {
+    const a = player.yaw + rand(-0.6, 0.6), r = rand(60, 80);
+    c.set(player.pos.x - Math.sin(a) * r, clamp(player.pos.y + rand(5, 15), GROUND_Y + 14, 70), player.pos.z - Math.cos(a) * r);
+    if (c.distanceTo(ARENA_C) > ARENA_R - 20) c.sub(ARENA_C).setLength(ARENA_R - 20).add(ARENA_C);
+    if (!solidAt(c, k.r + 3)) break;
+  }
+  const g = makeBoss(); g.position.copy(c); g.scale.setScalar(0.01); scene.add(g);
+  const hp = bossHP();
+  boss = { type: 'boss', g, pos: g.position, home: g.position.clone(), hp, max: hp, state: 'boss', t: 0, age: -1.2,
+           ph: rand(0, TAU), flash: 0, shootT: 3, ringT: 7, minionT: 10, vel: V(), chargeT: 0, orbit: rand(0, TAU) };
+  enemies.push(boss);
+  bannerShow('⚠ BOSS ALIEN! ⚠', 'The Alien Queen is here — blast her!');
+  SFX.roar(); shake = Math.max(shake, 1);
+  chargeT = 5;
+  hud();
+}
 function areaCleared() {
   const bonus = 1000 * area;
   score += bonus;
@@ -928,12 +1015,30 @@ function killEnemy(e, byRocket) {
   if (!byRocket) chargeRocket();
   floatText(e.pos, (mult > 1 ? 'x2 ' : '') + pts, mult > 1 ? '#ffef5a' : '#fff');
   e.g.userData.mats.forEach(m => m.emissive && m.emissive.setRGB(0, 0, 0));
+  if (e.type === 'boss') { bossDown(e); return; }
   const big = e.type === 'brute';
   blast(e.pos, e.type, (big ? 1.8 : 1) * (byRocket ? 0.5 : 1));
   throwDebris(e.pos, e.g.userData.mats, big ? 12 : 7);
   if (big) { SFX.big(); shake = Math.max(shake, 0.8); } else { SFX.boom(); shake = Math.max(shake, 0.35); }
   scene.remove(e.g);
   if (lock === e) lock = null;
+  setTimeout(hud, 0);
+}
+
+// the boss goes out with a series of HUGE explosions, and takes her helpers with her
+function bossDown(e) {
+  const p = e.pos.clone();
+  floatText(p, 'BOSS DEFEATED!', '#ff3df0');
+  for (let i = 0; i < 6; i++) setTimeout(() => {
+    const q = p.clone().add({ x: rand(-6, 6), y: rand(-5, 5), z: rand(-6, 6) });
+    blast(q, 'boss', i === 5 ? 3 : 1.6); SFX.big(); shake = Math.max(shake, 1.2);
+  }, i * 180);
+  throwDebris(p, e.g.userData.mats.concat([M.gold, M.darkMetal]), 26);
+  scene.remove(e.g);
+  if (lock === e) lock = null;
+  boss = null;
+  for (const m of enemies) if (m !== e && m.hp > 0) { m.hp = 0; score += KIND[m.type].pts; blast(m.pos, m.type, 0.8); scene.remove(m.g); if (lock === m) lock = null; }
+  shots.forEach(s => scene.remove(s.m)); shots = [];
   setTimeout(hud, 0);
 }
 
@@ -1235,7 +1340,7 @@ function update(dt) {
   for (const s of shots) { s.t += dt; s.m.position.addScaledVector(s.v, dt); }
 
   if (!spawned) { clearT -= dt; if (clearT <= 0) nextArea(); }
-  else if (enemies.length === 0) areaCleared();
+  else if (enemies.length === 0) { if (bossPhase) areaCleared(); else spawnBoss(); }
 
   updateEnemies(dt, true);
 
@@ -1262,7 +1367,10 @@ function update(dt) {
   if (player.dead <= 0 && player.inv <= 0) {
     for (const s of shots) if (s.m.position.distanceTo(player.pos) < 1.5 + s.r) { playerHit(); break; }
     if (player.dead <= 0) for (const e of enemies) {
-      if (e.pos.distanceTo(player.pos) < KIND[e.type].r * 0.8 + 1.7) { e.hp = 0; killEnemy(e); playerHit(); break; }
+      if (e.pos.distanceTo(player.pos) < KIND[e.type].r * 0.8 + 1.7) {
+        if (e.type === 'boss') { playerHit(); player.pos.add(tmp.copy(player.pos).sub(e.pos).setLength(8)); break; }
+        e.hp = 0; killEnemy(e); playerHit(); break;
+      }
     }
     enemies = enemies.filter(e => e.hp > 0);
   }
@@ -1270,6 +1378,55 @@ function update(dt) {
 }
 
 const tmpH = V();
+function enemyShot(from, d, off, spd, kind, big) {
+  const m = new THREE.Mesh(shotGeo, shotMats[kind]);
+  const gl = new THREE.Sprite(shotGlow[kind]); gl.scale.setScalar(big ? 5 : 3); m.add(gl);
+  if (big) m.scale.setScalar(1.8);
+  m.position.copy(from).addScaledVector(d, off); scene.add(m);
+  shots.push({ m, v: d.clone().multiplyScalar(spd), r: big ? 0.8 : 0.42, t: 0 });
+}
+function updateBoss(e, dt, dist, active, lvl) {
+  // circle around you at a distance, bobbing up and down
+  e.orbit += dt * (0.18 + lvl * 0.01);
+  const R = 42;
+  tmpH.set(player.pos.x + Math.cos(e.orbit) * R, clamp(player.pos.y + 8 + Math.sin(e.t * 0.7) * 6, GROUND_Y + 14, 80), player.pos.z + Math.sin(e.orbit) * R);
+  tmp2.copy(tmpH).sub(ARENA_C); if (tmp2.length() > ARENA_R - 15) tmpH.copy(ARENA_C).add(tmp2.setLength(ARENA_R - 15));
+  const d = tmp2.copy(tmpH).sub(e.pos), dl = d.length();
+  if (dl > 0.1 && e.age > 0) e.pos.addScaledVector(d.normalize(), Math.min(dl, (10 + lvl) * dt));
+  pushOut(e.pos, KIND.boss.r * 0.85);
+  e.g.lookAt(player.pos);
+  if (!active || player.dead > 0 || e.age < 1.5 || dist > 130) return;
+  const speedUp = 1 + (lvl - 1) * 0.08, spd = Math.min(34, 20 + lvl * 1.5);
+  // fan of shots aimed at you
+  e.shootT -= dt;
+  if (e.shootT <= 0) {
+    e.shootT = rand(1.8, 2.8) / speedUp;
+    const dir = V().copy(player.pos).sub(e.pos).normalize();
+    const n = lvl >= 4 ? 5 : 3;
+    for (let i = 0; i < n; i++) enemyShot(e.pos, dir.clone().applyAxisAngle(UP, (i - (n - 1) / 2) * 0.13), KIND.boss.r, spd, i % 2 ? 'orange' : 'pink');
+    SFX.zap();
+  }
+  // big ring of slow glowing balls all around her
+  e.ringT -= dt;
+  if (e.ringT <= 0) {
+    e.ringT = rand(6, 8) / speedUp;
+    const n = 12 + Math.min(8, lvl), tilt = (player.pos.y - e.pos.y) / Math.max(10, dist);
+    for (let i = 0; i < n; i++) { const a = i / n * TAU; enemyShot(e.pos, V().set(Math.cos(a), tilt, Math.sin(a)).normalize(), KIND.boss.r, 14 + lvl, 'orange', true); }
+    SFX.roar();
+  }
+  // from area 2 she calls helpers
+  e.minionT -= dt;
+  if (area >= 2 && e.minionT <= 0) {
+    e.minionT = rand(11, 15);
+    if (enemies.length < 5) for (let i = 0; i < 2; i++) {
+      const type = area >= 4 && i === 0 ? 'squid' : 'blob', g = MAKERS[type]();
+      g.position.copy(e.pos).add({ x: rand(-10, 10), y: rand(-3, 5), z: rand(-10, 10) }); pushOut(g.position, KIND[type].r + 1.5);
+      g.scale.setScalar(0.01); scene.add(g);
+      enemies.push({ type, g, pos: g.position, home: g.position.clone(), hp: KIND[type].hp, max: KIND[type].hp, state: 'idle', t: rand(0, 10), age: 0,
+                     ph: rand(0, TAU), flash: 0, shootT: rand(2, 5), vel: V(), chargeT: 0 });
+    }
+  }
+}
 function updateEnemies(dt, active) {
   const lvl = Math.max(1, area);
   if (active && player.dead <= 0) {
@@ -1283,13 +1440,14 @@ function updateEnemies(dt, active) {
   const speedUp = 1 + (lvl - 1) * 0.1;
   for (const e of enemies) {
     e.t += dt; e.age += dt; e.flash -= dt;
-    e.g.scale.setScalar(clamp(e.age / 0.8, 0.01, 1));
+    e.g.scale.setScalar(e.type === 'boss' ? clamp(e.age / 2, 0.01, 1) * 1.3 : clamp(e.age / 0.8, 0.01, 1));
     e.g.userData.anim(e.t);
     for (const m of e.g.userData.mats) if (m.emissive) {
       if (!m.userData.base) m.userData.base = m.emissive.clone();
       if (e.flash > 0) m.emissive.setRGB(2.5, 2.5, 2.5); else m.emissive.copy(m.userData.base);
     }
     const dist = e.pos.distanceTo(player.pos);
+    if (e.type === 'boss') { updateBoss(e, dt, dist, active, lvl); continue; }
     if (e.state === 'idle') {
       const w = e.small ? 1.5 : 5;
       tmpH.set(e.home.x + Math.sin(e.t * 0.45 + e.ph) * w, e.home.y + Math.sin(e.t * 1.1 + e.ph) * 1.5, e.home.z + Math.cos(e.t * 0.45 + e.ph) * w);
@@ -1324,12 +1482,7 @@ function updateEnemies(dt, active) {
           const dir = V().copy(player.pos).sub(e.pos).normalize();
           const kind = e.type === 'brute' ? 'orange' : 'pink';
           const dirs = e.type === 'brute' ? [-0.12, 0, 0.12].map(a => dir.clone().applyAxisAngle(UP, a)) : [dir];
-          for (const d of dirs) {
-            const m = new THREE.Mesh(shotGeo, shotMats[kind]);
-            const gl = new THREE.Sprite(shotGlow[kind]); gl.scale.setScalar(3); m.add(gl);
-            m.position.copy(e.pos).addScaledVector(d, KIND[e.type].r); scene.add(m);
-            shots.push({ m, v: d.multiplyScalar(spd), r: 0.42, t: 0 });
-          }
+          for (const d of dirs) enemyShot(e.pos, d, KIND[e.type].r, spd, kind);
           SFX.zap();
         }
       }
@@ -1387,7 +1540,7 @@ function frame(now) {
 
 resize(); setMuteIcon(); hud(); titleScreen();
 // tiny hook used by automated tests
-window.__ss = { player, get enemies() { return enemies; }, get state() { return state; }, get score() { return score; }, get lives() { return lives; },
+window.__ss = { player, get boss() { return boss; }, get bossPhase() { return bossPhase; }, get enemies() { return enemies; }, get state() { return state; }, get score() { return score; }, get lives() { return lives; },
   set lives(v) { lives = v; }, set inv(v) { player.inv = v; }, get rockets() { return rockets; }, get flying() { return rocketsLive.length; },
   get lock() { return lock; }, get area() { return area; }, setArea(a) { area = a - 1; enemies.forEach(e => scene.remove(e.g)); enemies = []; nextArea(); } };
 $('loading').style.display = 'none';
