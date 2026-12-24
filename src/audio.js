@@ -225,6 +225,72 @@ const RECIPES = {
     chain(src(c, brown(c, 1.4), 0.45), lp, env(c, [[0.45, 1e-4], [0.46, 1, 1], [1.4, 1e-4]]), out);
     crackle(c, out, 70, 0.6, 1.9, 0.4, 2500, 8000);
   }),
+  // ---- weapons + power-ups ----
+  pickup: (v) => R(1.2, (c, out) => {   // sparkly rising "shwing!"
+    const w = osc(c, 'sawtooth', 300, 0, 0.35); w.frequency.exponentialRampToValueAtTime(2400, 0.3);
+    chain(w, filt(c, 'bandpass', 1500, 3), env(c, [[0, 1e-4], [0.02, 0.35, 1], [0.33, 1e-4]]), out);
+    [0, 7, 12, 19].forEach((st, i) => {
+      const t = 0.12 + i * 0.05, f = 880 * Math.pow(2, (st + v * 2) / 12);
+      chain(osc(c, 'triangle', f, t, t + 0.9), env(c, [[t, 1e-4], [t + 0.004, 0.35, 1], [t + 0.85, 1e-4]]), pan(c, i % 2 ? 0.4 : -0.4), out);
+    });
+    crackle(c, out, 25, 0.1, 0.9, 0.15, 5000, 10000);
+  }),
+  shotgun: (v) => R(0.9, (c, out) => {  // big chunky plasma blast
+    const th = osc(c, 'sine', 160, 0, 0.3); th.frequency.exponentialRampToValueAtTime(38, 0.22);
+    chain(th, shaper(c, 3), env(c, [[0, 1], [0.25, 1e-4]]), out);
+    const lp = filt(c, 'lowpass', 6000, 1); lp.frequency.exponentialRampToValueAtTime(300, 0.5);
+    chain(src(c, white(c, 0.6)), lp, env(c, [[0, 1], [0.05, 0.6], [0.55, 1e-4]]), out);
+    const z = osc(c, 'square', 900 * (1 + v * 0.05), 0, 0.3); z.frequency.exponentialRampToValueAtTime(120, 0.25);
+    chain(z, filt(c, 'bandpass', 1200, 2), env(c, [[0, 0.4], [0.25, 1e-4]]), out);
+  }),
+  lightning: (v) => R(0.8, (c, out) => { // crackling electric snap
+    crackle(c, out, 90, 0, 0.6, 0.6, 1500, 9000);
+    const n = chain(src(c, white(c, 0.7)), filt(c, 'highpass', 1800), env(c, [[0, 1], [0.03, 0.3], [0.6, 1e-4]]));
+    const am = vol(c, 0.5); lfo(c, 70 + v * 20, 0.5, am.gain); chain(n, am, out);
+    const b = osc(c, 'sawtooth', 120, 0, 0.6); lfo(c, 37, 60, b.frequency);
+    chain(b, filt(c, 'lowpass', 1400, 4), shaper(c, 4), env(c, [[0, 0.6], [0.5, 1e-4]]), out);
+  }),
+  beam: () => R(2.0, (c, out) => {      // seamless loop: humming mega beam (whole-number Hz so it loops)
+    const sum = c.createGain();
+    for (const [f, t, a] of [[55, 'sawtooth', 0.7], [110, 'sawtooth', 0.5], [111, 'sawtooth', 0.4], [220, 'square', 0.15], [330, 'sawtooth', 0.2]]) chain(osc(c, t, f, 0, 2), vol(c, a), sum);
+    const bp = filt(c, 'lowpass', 1600, 5); lfo(c, 4, 600, bp.frequency);
+    chain(sum, bp, shaper(c, 2.5), vol(c, 0.8), out);
+    const am = vol(c, 0.2); lfo(c, 8, 0.15, am.gain);
+    chain(src(c, white(c, 2)), filt(c, 'bandpass', 4000, 1.5), am, out);
+  }),
+  swarm: (v) => R(1.0, (c, out) => {    // fwip-fwip-fwip-fwip missiles
+    for (let i = 0; i < 4; i++) {
+      const t = i * 0.07, bp = filt(c, 'bandpass', 600, 3); bp.frequency.setValueAtTime(600, t); bp.frequency.exponentialRampToValueAtTime(3500, t + 0.35);
+      chain(src(c, white(c, 0.4), t), bp, env(c, [[t, 1e-4], [t + 0.02, 0.9, 1], [t + 0.4, 1e-4]]), pan(c, (i - 1.5) * 0.4), out);
+    }
+    const th = osc(c, 'sine', 120, 0, 0.2); th.frequency.exponentialRampToValueAtTime(50, 0.15); chain(th, env(c, [[0, 0.7], [0.18, 1e-4]]), out);
+  }),
+  shield: () => R(1.6, (c, out) => {    // force field "vwoooom"
+    for (const [f, p] of [[110, -0.4], [165, 0.4], [220.5, 0]]) {
+      const o = osc(c, 'sawtooth', f * 0.5, 0, 1.6); o.frequency.exponentialRampToValueAtTime(f * 2, 0.6);
+      const lp = filt(c, 'lowpass', 300, 8); lp.frequency.exponentialRampToValueAtTime(3000, 0.6); lp.frequency.exponentialRampToValueAtTime(500, 1.5);
+      chain(o, lp, env(c, [[0, 1e-4], [0.3, 0.6, 1], [1.5, 1e-4]]), pan(c, p), out);
+    }
+  }),
+  nova: () => R(3.2, (c, out, d) => {   // reverse whoosh then a gigantic WHOOMP
+    chain(src(c, white(c, 0.5)), filt(c, 'bandpass', 1200, 1), env(c, [[0, 1e-4], [0.45, 0.8, 1], [0.5, 1e-4]]), out);
+    explosion(c, out, d, 1.3);
+    const o = osc(c, 'sine', 90, 0.5, 2.5); o.frequency.exponentialRampToValueAtTime(25, 2.4);
+    chain(o, env(c, [[0.5, 1e-4], [0.52, 1, 1], [2.4, 1e-4]]), out);
+    const r = osc(c, 'sawtooth', 600, 0.5, 2); r.frequency.exponentialRampToValueAtTime(60, 1.8);
+    chain(r, filt(c, 'lowpass', 2000), env(c, [[0.5, 0.3], [1.8, 1e-4]]), out);
+  }),
+  slowmo: () => R(2.2, (c, out) => {    // everything goes "bwoooowww"
+    for (const [f, p] of [[440, -0.3], [554, 0.3], [659, 0]]) {
+      const o = osc(c, 'sawtooth', f, 0, 2.2); o.frequency.exponentialRampToValueAtTime(f / 4, 1.8);
+      chain(o, filt(c, 'lowpass', 1800, 2), env(c, [[0, 1e-4], [0.05, 0.4, 1], [2.1, 1e-4]]), pan(c, p), out);
+    }
+    timpani(c, out, 55, 0, 0.8);
+  }),
+  powerdown: () => R(0.7, (c, out) => {
+    [0, -5, -12].forEach((st, i) => { const t = i * 0.1, f = 660 * Math.pow(2, st / 12);
+      chain(osc(c, 'square', f, t, t + 0.12), filt(c, 'lowpass', 2000), env(c, [[t, 1e-4], [t + 0.005, 0.3, 1], [t + 0.11, 1e-4]]), out); });
+  }),
   distant: () => R(4.0, (c, out) => {
     chain(src(c, brown(c, 4)), filt(c, 'lowpass', 180), env(c, [[0, 1e-4], [0.08, 1, 1], [3.8, 1e-4]]), vol(c, 1.3), out);
     chain(osc(c, 'sine', 38, 0, 3), env(c, [[0, 1e-4], [0.05, 0.8, 1], [2.5, 1e-4]]), out);
@@ -235,6 +301,8 @@ const MIX = {
   shoot: [0.2, 0.1, 4, 3], hit: [0.45, 0.15, 5, 3], boom: [0.55, 0.3, 6, 3], big: [0.85, 0.35, 4, 2], zap: [0.28, 0.2, 5, 2],
   dive: [0.32, 0.25, 3, 3], roar: [0.95, 0.4, 2, 2], braam: [0.9, 0.4, 1, 1], hurt: [0.8, 0.25, 2, 1], launch: [0.55, 0.3, 3, 1],
   power: [0.45, 0.45, 2, 1], wave: [0.55, 0.45, 1, 1], over: [0.65, 0.5, 1, 1], firework: [0.45, 0.4, 4, 2], distant: [0.8, 0.5, 3, 1],
+  pickup: [0.5, 0.35, 3, 2], shotgun: [0.42, 0.15, 3, 2], lightning: [0.45, 0.25, 3, 2], beam: [0.3, 0.2, 1, 1], swarm: [0.45, 0.2, 2, 1],
+  shield: [0.5, 0.35, 1, 1], nova: [0.95, 0.4, 1, 1], slowmo: [0.6, 0.45, 1, 1], powerdown: [0.4, 0.2, 2, 1],
 };
 
 // ---------- music instruments (also rendered in advance) ----------
@@ -423,7 +491,31 @@ export const SFX = {
   over: () => play('over'),
   firework: (p) => play('firework', p),
   distant: (volume) => play('distant', null, volume, rnd(0.8, 1.1)),
+  pickup: () => play('pickup'),
+  shotgun: () => play('shotgun'),
+  lightning: () => play('lightning'),
+  swarm: () => play('swarm'),
+  shield: () => play('shield'),
+  nova: () => { play('nova'); duck(0.6, 1.2); },
+  slowmo: () => play('slowmo'),
+  powerdown: () => play('powerdown'),
+  // the mega beam hums for as long as you hold fire
+  beam(on) {
+    if (on && !beamSrc) {
+      if (!AC || muted || AC.state !== 'running' || !BUF.beam || !BUF.beam.length) return;
+      beamSrc = AC.createBufferSource(); beamSrc.buffer = BUF.beam[0]; beamSrc.loop = true;
+      beamGain = AC.createGain(); beamGain.gain.value = 0; beamGain.gain.setTargetAtTime(MIX.beam[0], AC.currentTime, 0.03);
+      beamSrc.connect(beamGain); beamGain.connect(sfxBus);
+      const sv = AC.createGain(); sv.gain.value = MIX.beam[1]; beamGain.connect(sv); sv.connect(sfxSend);
+      beamSrc.start();
+    } else if (!on && beamSrc) {
+      beamGain.gain.setTargetAtTime(0, AC.currentTime, 0.04);
+      try { beamSrc.stop(AC.currentTime + 0.3); } catch (e) {}
+      beamSrc = null; beamGain = null;
+    }
+  },
 };
+let beamSrc = null, beamGain = null;
 
 // ============================================================
 //  EPIC MUSIC: D minor, 96 beats per minute, 4-bar loop  Dm - Bb - F - C

@@ -72,6 +72,17 @@
   .mid{font-weight:800;font-size:clamp(22px,5vw,40px)}
   .yel{color:#ffef5a;text-shadow:0 0 14px #fa0}
   a.classic{pointer-events:auto;color:#9ab;font-size:13px;font-weight:600;margin-top:10px;display:inline-block}
+  #pwHud{margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;max-width:300px}
+  #pwHud .pw{--c:#fff;font-size:14px;font-weight:900;padding:3px 8px;border-radius:10px;border:2px solid var(--c);color:var(--c);background:rgba(0,0,0,.45);text-shadow:0 0 8px var(--c)}
+  #pwHud .wpn{position:relative;width:100%;box-sizing:border-box;font-size:15px;overflow:hidden}
+  #pwHud .wpn b{float:right}
+  #pwHud .wpn i{position:absolute;left:0;bottom:0;height:3px;background:var(--c)}
+  #toast{--c:#fff;top:24%;left:0;right:0;text-align:center;opacity:0;pointer-events:none}
+  #toast.on{animation:toast 2s ease-out forwards}
+  #toast .t1{font-size:clamp(26px,6vw,52px);color:var(--c);text-shadow:0 0 18px var(--c),0 0 4px #000}
+  #toast .t2{font-size:clamp(14px,3vw,22px);color:#fff;text-shadow:0 0 8px #000;margin-top:4px}
+  @keyframes toast{0%{opacity:0;transform:scale(.4)}12%{opacity:1;transform:scale(1.15)}22%{transform:scale(1)}75%{opacity:1}100%{opacity:0;transform:translateY(-30px)}}
+  body.touch #pwHud{max-width:200px} body.touch #pwHud .pw{font-size:12px}
   #banner{top:40%;left:0;right:0;text-align:center;opacity:0}
   #banner.on{animation:ban 2.4s ease-out forwards}
   #banner .b1{font-size:clamp(36px,9vw,76px);color:#ffef5a;text-shadow:0 0 20px #fa0}
@@ -89,9 +100,10 @@
 <div id="stage"></div>
 <div id="hurt"></div>
 
-<div id="hud" class="ui hidden"><div id="score">SCORE 0</div><div id="best">BEST 0</div><div id="lives"></div><div id="rocketHud"><span id="rocketCount">🚀 × 0</span><div class="rbar"><div id="rocketFill"></div></div></div></div>
+<div id="hud" class="ui hidden"><div id="score">SCORE 0</div><div id="best">BEST 0</div><div id="lives"></div><div id="rocketHud"><span id="rocketCount">🚀 × 0</span><div class="rbar"><div id="rocketFill"></div></div></div><div id="pwHud"></div></div>
 <div id="wave" class="ui hidden">WAVE 1</div>
 <div id="bossBar" class="ui hidden">⚠ ALIEN QUEEN ⚠<div class="bb"><div id="bossFill"></div></div></div>
+<div id="toast" class="ui"><div class="t1"></div><div class="t2"></div></div>
 <div id="banner" class="ui"><div class="b1"></div><div class="b2"></div></div>
 <canvas id="radar" class="hidden"></canvas>
 <div id="touchCtl" class="hidden">
@@ -111,7 +123,7 @@
     <a class="classic" href="classic.html">Play the classic 2D version</a>
   </div>
 </div>
-<div id="ver" class="ui">version 5bffdb1c10 · 2026-12-24</div>
+<div id="ver" class="ui">version f3f57c89b4 · 2026-12-24</div>
 
 <div id="over" class="screen center">
   <div class="big red">GAME OVER</div>
@@ -147,7 +159,7 @@
     setTimeout(function () { showError('It is taking a long time to load. Check the internet connection, or try the 2D version.'); }, 20000);
     // 3) Load the game (three.js is bundled inside it).
     var s = document.createElement('script');
-    s.src = 'js/game-5bffdb1c10.js';
+    s.src = 'js/game-f3f57c89b4.js';
     s.onerror = function () { showError('Could not download the game file.'); };
     document.body.appendChild(s);
   })();
