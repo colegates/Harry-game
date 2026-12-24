@@ -642,7 +642,7 @@ function throwDebris(p, mats, n) {
 // ============================================================
 //  SOUND (all made with code)
 // ============================================================
-let muted = localStorage.getItem('saucerMuted') === '1';
+let muted = localStorage.getItem('saucerMuted2') === '1';
 setMuted(muted);
 // left/right and near/far for sounds, worked out from where the camera is looking
 const _ear = new THREE.Vector3(), _earR = new THREE.Vector3();
@@ -1032,7 +1032,7 @@ function hud() {
   if (showBoss) $('bossFill').style.width = Math.max(0, boss.hp / boss.max * 100) + '%';
 }
 function setMuteIcon() { $('muteBtn').textContent = muted ? '🔇' : '🔊'; }
-function toggleMute() { muted = !muted; localStorage.setItem('saucerMuted', muted ? '1' : '0'); setMuted(muted); setMuteIcon(); }
+function toggleMute() { muted = !muted; localStorage.setItem('saucerMuted2', muted ? '1' : '0'); setMuted(muted); setMuteIcon(); }
 function setPaused(p) {
   paused = p; show('paused', p && state === 'play'); Music.pause(p && state === 'play');
   $('pauseBtn').textContent = p ? '▶' : '❚❚';

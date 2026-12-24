@@ -25,7 +25,12 @@ function R(dur, build) {
   const c = new OAC(2, Math.ceil(SR * dur), SR);
   const out = c.createGain(); out.connect(c.destination);
   build(c, out, dur);
-  return c.startRendering().then(normalize);
+  // older Safari doesn't return a promise from startRendering, so listen for 'complete' too
+  return new Promise((res, rej) => {
+    let done = false;
+    c.oncomplete = e => { if (!done) { done = true; res(e.renderedBuffer); } };
+    try { const pr = c.startRendering(); if (pr && pr.then) pr.then(b => { if (!done) { done = true; res(b); } }, rej); } catch (e) { rej(e); }
+  }).then(normalize);
 }
 function normalize(b) {
   let peak = 0;
@@ -330,14 +335,54 @@ export function audio() {
     musicSend = AC.createGain(); musicSend.gain.value = 0.32; musicGain.connect(musicSend); musicSend.connect(verb);
     renderAll();
   }
-  if (AC.state === 'suspended') AC.resume();
+  if (AC.state !== 'running') { try { const p = AC.resume(); if (p && p.catch) p.catch(() => {}); } catch (e) {} }
+}
+
+// ---- unlocking sound on phones and tablets ----
+// Browsers only let a page make sound after a "real" tap: on touch screens that is when the
+// finger LIFTS (pointerup / touchend / click), not when it first touches. So we listen for those
+// everywhere. On iPhone/iPad we also tell Safari this is media playback, so sound still works
+// when the silent switch is on (like a video would).
+let unlocked = false, silentEl = null;
+const SILENT_WAV = 'data:audio/wav;base64,UklGRiwAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQgAAAAAAAAAAAAAAA==';
+function unlock() {
+  audio();
+  if (!AC) return;
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+  if (!silentEl) {
+    try {
+      silentEl = document.createElement('audio');
+      silentEl.setAttribute('playsinline', ''); silentEl.setAttribute('x-webkit-airplay', 'deny');
+      silentEl.loop = true; silentEl.preload = 'auto'; silentEl.src = SILENT_WAV;
+    } catch (e) { silentEl = null; }
+  }
+  if (silentEl && silentEl.paused) { try { const p = silentEl.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {} }
+  if (!unlocked) {
+    try {   // a tiny silent blip, played inside the tap, wakes iOS up properly
+      const b = AC.createBuffer(1, 1, AC.sampleRate), s = AC.createBufferSource();
+      s.buffer = b; s.connect(AC.destination); s.start(0);
+    } catch (e) {}
+  }
+  if (AC.state === 'running') unlocked = true;
+}
+if (typeof window !== 'undefined') {
+  for (const ev of ['pointerup', 'touchend', 'click', 'keydown', 'mousedown'])
+    window.addEventListener(ev, unlock, { capture: true, passive: true });
+  // coming back to the tab / after a phone call: wake the sound up again
+  document.addEventListener('visibilitychange', () => {
+    if (!AC) return;
+    if (document.hidden) return;
+    unlocked = false;
+    if (AC.state !== 'running') { try { AC.resume().catch(() => {}); } catch (e) {} }
+  });
 }
 export function setMuted(m) { muted = m; if (master) master.gain.setTargetAtTime(m ? 0 : 0.9, AC.currentTime, 0.05); }
 // the game tells us how to work out left/right and near/far for a spot in the world
 export function setEar(fn) { earFn = fn; }
 
 function play(name, p, volMul = 1, rate = 1) {
-  if (!AC || muted || AC.state !== 'running') return;
+  if (!AC || muted) return;
+  if (AC.state !== 'running') { try { AC.resume().catch(() => {}); } catch (e) {} return; }
   const list = BUF[name]; if (!list || !list.length) return;
   const [v, send, max] = MIX[name];
   if ((active[name] || 0) >= max) return;
